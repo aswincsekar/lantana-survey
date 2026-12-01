@@ -72,6 +72,7 @@ public final class FieldActivity extends Activity implements LocationListener, S
     web.setFocusable(true);
     web.setFocusableInTouchMode(true);
     web.getSettings().setJavaScriptEnabled(true);
+    web.getSettings().setDomStorageEnabled(true);
     web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
     web.getSettings().setAllowContentAccess(false);
     web.getSettings().setAllowFileAccess(false);
@@ -88,6 +89,7 @@ public final class FieldActivity extends Activity implements LocationListener, S
                 && "https".equals(scheme)
                 && Arrays.asList(
                         "/index.html",
+                        "/i18n.js",
                         "/field.js",
                         "/maps-bundle.js",
                         "/field.css",
@@ -201,6 +203,7 @@ public final class FieldActivity extends Activity implements LocationListener, S
         .remove("signed_out_fresh")
         .apply();
     UploadJob.schedule(this);
+    work.post(() -> UploadJob.syncPending(FieldActivity.this));
     js("if (typeof onNativeAuthComplete === 'function') onNativeAuthComplete();");
     message("Signed in" + (!label.isEmpty() ? " as " + label : "") + ".");
   }
@@ -467,6 +470,8 @@ public final class FieldActivity extends Activity implements LocationListener, S
         String phone = prefs.getString("phone", "");
         String provider = prefs.getString("provider", "");
         String identity = !name.isEmpty() ? name : (!email.isEmpty() ? email : phone);
+        int pendingCount = visits != null ? visits.pendingCount() : 0;
+        String lastSyncError = prefs.getString("last_sync_error", "");
         return new JSONObject()
             .put("signedIn", !endpoint.isEmpty() && !refresh.isEmpty())
             .put("url", endpoint)
@@ -475,10 +480,38 @@ public final class FieldActivity extends Activity implements LocationListener, S
             .put("phone", phone)
             .put("provider", provider)
             .put("identity", identity)
+            .put("pendingCount", pendingCount)
+            .put("lastSyncError", lastSyncError)
             .toString();
       } catch (Exception e) {
-        return "{\"signedIn\":false,\"url\":\"http://localhost:8081\",\"name\":\"\",\"email\":\"\",\"phone\":\"\",\"provider\":\"\",\"identity\":\"\"}";
+        return "{\"signedIn\":false,\"url\":\"http://localhost:8081\",\"name\":\"\",\"email\":\"\",\"phone\":\"\",\"provider\":\"\",\"identity\":\"\",\"pendingCount\":0,\"lastSyncError\":\"\"}";
       }
+    }
+
+    @JavascriptInterface
+    public void syncNow() {
+      message("Syncing visits to Cloud Firestore…");
+      work.post(
+          () -> {
+            UploadJob.SyncOutcome out = UploadJob.syncPending(FieldActivity.this);
+            if (out.uploaded > 0 && out.remaining == 0) {
+              message("Synced " + out.uploaded + (out.uploaded == 1 ? " visit" : " visits") + " to Cloud Firestore.");
+            } else if (out.uploaded > 0) {
+              message(
+                  "Synced "
+                      + out.uploaded
+                      + " visits ("
+                      + out.remaining
+                      + " remaining"
+                      + (out.error.isEmpty() ? "" : " · " + out.error)
+                      + ").");
+            } else if (out.remaining == 0) {
+              message("All visits are already synced to Cloud Firestore.");
+            } else {
+              message(out.error.isEmpty() ? "Sync failed. Check server connection." : out.error);
+            }
+            js("if (typeof settings === 'function' && currentPage === 'settings') settings();");
+          });
     }
 
     @JavascriptInterface
@@ -508,6 +541,20 @@ public final class FieldActivity extends Activity implements LocationListener, S
                       + ");");
             }
           });
+    }
+
+    @JavascriptInterface
+    public String getLanguage() {
+      return getSharedPreferences("sync", 0).getString("lang", "en");
+    }
+
+    @JavascriptInterface
+    public void setLanguage(String code) {
+      if (code == null) return;
+      String clean = code.trim().toLowerCase(Locale.US);
+      if (Arrays.asList("en", "hi", "gu", "ta", "te", "kn").contains(clean)) {
+        getSharedPreferences("sync", 0).edit().putString("lang", clean).apply();
+      }
     }
 
     @JavascriptInterface
@@ -904,6 +951,9 @@ public final class FieldActivity extends Activity implements LocationListener, S
       target.appendQueryParameter("name", fullName.trim());
     if (email != null && !email.trim().isEmpty())
       target.appendQueryParameter("email", email.trim());
+    String savedLang = prefs.getString("lang", "en");
+    if (savedLang != null && !savedLang.isEmpty())
+      target.appendQueryParameter("lang", savedLang);
     if (prefs.getBoolean("signed_out_fresh", false))
       target.appendQueryParameter("force_signout", "1");
     try {
@@ -1310,6 +1360,7 @@ public final class FieldActivity extends Activity implements LocationListener, S
               + ", review="
               + poor);
       UploadJob.schedule(this);
+      work.post(() -> UploadJob.syncPending(FieldActivity.this));
       js("detail(" + JSONObject.quote(id) + ")");
     } catch (Exception e) {
       fail("Visit could not be saved. Check free storage and retry.");

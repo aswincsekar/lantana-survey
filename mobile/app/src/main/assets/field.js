@@ -3,7 +3,64 @@ const $ = (id) => document.getElementById(id),
   main = $("main"),
   topbar = $("topbar"),
   headerBadge = $("header-badge"),
-  phone = typeof Field !== "undefined";
+  phone = typeof Field !== "undefined",
+  i18n = window.AranyaI18n || {
+    LANGUAGES: [{ code: "en", nativeName: "English", englishName: "English", locale: "en-IN" }],
+    getLanguage: () => "en",
+    setLanguage: () => "en",
+    getLocale: () => "en-IN",
+    getLanguageMeta: () => ({ code: "en", nativeName: "English", englishName: "English" }),
+    t: (k) => k,
+    tPhase: (p) => p,
+    tSource: (s) => s,
+    tIdentity: (x) => x,
+    applyStaticChrome: () => {},
+  },
+  t = (key, vars) => i18n.t(key, vars),
+  tPhase = (phase) => i18n.tPhase(phase),
+  tSource = (source) => i18n.tSource(source),
+  tIdentity = (id) => i18n.tIdentity(id);
+
+function mapTypeLabel(typeId) {
+  if (typeId === "satellite") return t("map_type_satellite");
+  if (typeId === "terrain") return t("map_type_terrain");
+  if (typeId === "roadmap") return t("map_type_roadmap");
+  return t("map_type_hybrid");
+}
+
+function createLanguageSelect(compact) {
+  const sel = el("select", undefined, "m3-lang-select");
+  sel.setAttribute("aria-label", t("language_label"));
+  const cur = i18n.getLanguage();
+  for (const lang of i18n.LANGUAGES) {
+    const label =
+      compact || lang.code === "en"
+        ? lang.nativeName
+        : lang.nativeName + " · " + lang.englishName;
+    const opt = el("option", label);
+    opt.value = lang.code;
+    if (lang.code === cur) opt.selected = true;
+    sel.append(opt);
+  }
+  sel.onchange = () => {
+    const code = sel.value;
+    i18n.setLanguage(code);
+    const meta = i18n.getLanguageMeta(code);
+    notice(t("language_changed", { lang: meta.nativeName }));
+    rerenderCurrentPage();
+  };
+  return sel;
+}
+
+function rerenderCurrentPage() {
+  i18n.applyStaticChrome();
+  updateChrome();
+  if (currentPage === "auth") authScreen();
+  else if (currentPage === "journal") home();
+  else if (currentPage === "map") map();
+  else if (currentPage === "settings") settings();
+  else if (currentPage === "detail" && current) detail(current);
+}
 
 let records = [],
   current = "",
@@ -174,7 +231,7 @@ function isLoggedIn() {
 function currentIdentityLabel() {
   if (phone) {
     const s = phoneSyncStatus();
-    return s.name || s.identity || s.email || s.phone || "Signed in";
+    return s.name || s.identity || s.email || s.phone || t("signed_in");
   }
   if (!authUser) return "";
   return (
@@ -184,19 +241,20 @@ function currentIdentityLabel() {
     authUser.email ||
     userProfile.phone ||
     authUser.phoneNumber ||
-    "Signed in"
+    t("signed_in")
   );
 }
 
 function sectionTitleFor(name) {
-  if (name === "map") return "Patch map";
-  if (name === "settings") return "Account";
-  if (name === "detail") return "Observation";
-  if (name === "example") return "Diagnostics";
-  return "Journal";
+  if (name === "map") return t("nav_map");
+  if (name === "settings") return t("nav_account");
+  if (name === "detail") return t("section_recent_obs");
+  if (name === "example") return t("diag_title");
+  return t("nav_journal");
 }
 
 function updateChrome() {
+  i18n.applyStaticChrome();
   const authed = isLoggedIn() && !androidAuthState && !needsProfileCompletion;
   topbar.hidden = !authed;
   $("nav").hidden = !authed;
@@ -449,7 +507,7 @@ async function read(id) {
   return api("/visits/" + encodeURIComponent(id));
 }
 function time(v) {
-  return new Date(v.at).toLocaleString(undefined, {
+  return new Date(v.at).toLocaleString(i18n.getLocale(), {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -458,13 +516,10 @@ function time(v) {
   });
 }
 function patchName(v) {
-  return "Patch " + v.patch.slice(0, 6).toUpperCase();
+  return t("patch_prefix", { code: v.patch.slice(0, 6).toUpperCase() });
 }
 function identityLabel(v) {
-  if (v.identity === "likely_lantana") return "Likely Lantana";
-  if (v.identity === "closeup_match") return "Possible Lantana";
-  if (v.identity === "unidentified") return "Unconfirmed";
-  return "Legacy record";
+  return tIdentity(v && v.identity);
 }
 function identityChipClass(v) {
   if (v.identity === "likely_lantana") return "m3-status-chip chip-confirmed";
@@ -478,7 +533,7 @@ function row(v, container) {
   const titleRow = el("span", undefined, "row-title");
   titleRow.append(
     el("span", patchName(v)),
-    el("span", "· " + v.phase, "row-phase"),
+    el("span", "· " + tPhase(v.phase), "row-phase"),
   );
   info.append(titleRow, el("small", time(v)));
   const metric = el("span", undefined, "metric");
@@ -526,7 +581,9 @@ function startResendTimer() {
     if (btn) {
       btn.disabled = resendSeconds > 0;
       btn.textContent =
-        resendSeconds > 0 ? "Resend in " + resendSeconds + "s" : "Resend OTP";
+        resendSeconds > 0
+          ? t("auth_resend_in", { s: resendSeconds })
+          : t("auth_resend_code");
     }
     if (resendSeconds === 0) clearInterval(resendInterval);
   }, 1000);
@@ -741,11 +798,11 @@ async function saveProfileChanges(rawName, rawEmail, fromOnboarding) {
         return;
       }
       startFirestoreListeners(authUser);
-      notice("Welcome to AranyaScan, " + check.name + "!");
+      notice(t("auth_welcome_new", { name: check.name }));
       home();
     } else {
       updateChrome();
-      notice("Profile updated.");
+      notice(t("auth_profile_updated"));
       settings();
     }
   } catch (err) {
@@ -866,7 +923,7 @@ async function completeSignInSuccess(user, providerName) {
   otpSending = false;
   const prof = await syncUserProfile(user);
   if (authTab === "signup" && prof && prof.existed) {
-    notice("Welcome back — signed into your existing AranyaScan account.");
+    notice(t("auth_welcome_back"));
   }
   if (!prof || !prof.name || !prof.name.trim()) {
     needsProfileCompletion = true;
@@ -904,7 +961,7 @@ async function sendPhoneOtp(e164, submitBtn) {
   const activeBtn = submitBtn || document.querySelector(".auth-submit");
   if (activeBtn) {
     activeBtn.disabled = true;
-    activeBtn.textContent = "Sending OTP…";
+    activeBtn.textContent = t("auth_sending_otp");
   }
   try {
     clearRecaptcha();
@@ -1060,19 +1117,16 @@ function buildAuthAside() {
 
   const copy = el("div", undefined, "auth-aside-copy");
   copy.append(
-    el("span", "Ecological Field Intelligence", "auth-aside-tag"),
-    el("h2", "Precision canopy & invasive regrowth monitoring."),
-    el(
-      "p",
-      "Standardised mobile field sweeps, on-device SqueezeNet segmentation, metric AR depth estimation, and longitudinal Cloud Firestore patch records.",
-    ),
+    el("span", t("aside_tag"), "auth-aside-tag"),
+    el("h2", t("aside_title")),
+    el("p", t("aside_desc")),
   );
 
   const specs = el("div", undefined, "auth-aside-specs");
   for (const [title, desc] of [
-    ["On-device ML", "SqueezeNet 1.1 ONNX"],
-    ["Spatial telemetry", "ARCore depth & GPS"],
-    ["Cloud sync", "Firestore Enterprise"],
+    [t("aside_spec1_t"), t("aside_spec1_d")],
+    [t("aside_spec2_t"), t("aside_spec2_d")],
+    [t("aside_spec3_t"), t("aside_spec3_d")],
   ]) {
     const cell = el("div");
     cell.append(el("b", title), el("span", desc));
@@ -1101,6 +1155,9 @@ function authScreen(readyDeepLink) {
   mobileBrand.append(mLogo, el("span", "AranyaScan"));
   topRow.append(mobileBrand);
 
+  const topActions = el("div", undefined, "auth-top-actions");
+  topActions.append(createLanguageSelect(true));
+
   if (phone) {
     const epBtn = el("button", undefined, "auth-endpoint-btn");
     epBtn.type = "button";
@@ -1108,14 +1165,15 @@ function authScreen(readyDeepLink) {
       svgIcon(
         "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z",
       ),
-      el("span", "Server"),
+      el("span", t("auth_server_btn")),
     );
     epBtn.onclick = () => {
       showEndpointDrawer = !showEndpointDrawer;
       authScreen(readyDeepLink);
     };
-    topRow.append(epBtn);
+    topActions.append(epBtn);
   }
+  topRow.append(topActions);
   panel.append(topRow);
 
   const body = el("div", undefined, "auth-body");
@@ -1123,8 +1181,8 @@ function authScreen(readyDeepLink) {
   if (!authReady) {
     const heading = el("div", undefined, "auth-heading");
     heading.append(
-      el("h1", "Connecting"),
-      el("p", "Preparing secure authentication…", "sub"),
+      el("h1", t("auth_connecting")),
+      el("p", t("auth_connecting_sub"), "sub"),
     );
     body.append(heading);
     panel.append(body, el("div", undefined, "auth-footer"));
@@ -1138,12 +1196,10 @@ function authScreen(readyDeepLink) {
     const who = authUser.phoneNumber || authUser.email || "";
     const heading = el("div", undefined, "auth-heading");
     heading.append(
-      el("h1", "Complete your researcher profile"),
+      el("h1", t("auth_complete_title")),
       el(
         "p",
-        who
-          ? "Signed in as " + who + ". Add your name so synced field surveys are attributed to you."
-          : "Add your name so synced field surveys are attributed to you.",
+        who ? t("auth_complete_sub_who", { who }) : t("auth_complete_sub"),
         "sub",
       ),
     );
@@ -1171,12 +1227,12 @@ function authScreen(readyDeepLink) {
     };
 
     stack.append(
-      m3OutlinedField("Full name", nameInput, "onboard-name-input"),
+      m3OutlinedField(t("auth_full_name"), nameInput, "onboard-name-input"),
       m3OutlinedField(
-        isGoogleEmailLocked ? "Email address" : "Email address (optional)",
+        isGoogleEmailLocked ? t("auth_email") : t("auth_email_optional"),
         emailInput,
         "onboard-email-input",
-        isGoogleEmailLocked ? "Managed by your Google Account" : "",
+        isGoogleEmailLocked ? t("auth_email_managed_google") : "",
       ),
     );
     body.append(stack);
@@ -1189,7 +1245,7 @@ function authScreen(readyDeepLink) {
 
     const saveBtn = button(
       body,
-      profileSaving ? "Saving…" : "Save & continue",
+      profileSaving ? t("auth_saving") : t("auth_save_continue"),
       () => saveProfileChanges(nameInput.value, emailInput.value, true),
       "m3-btn-filled btn-block auth-submit",
     );
@@ -1206,7 +1262,7 @@ function authScreen(readyDeepLink) {
     switchWrap.style.marginTop = "12px";
     button(
       switchWrap,
-      "Use a different account",
+      t("auth_use_different"),
       async () => {
         await firebaseOps.signOut(firebaseAuth);
         authUser = null;
@@ -1223,8 +1279,8 @@ function authScreen(readyDeepLink) {
 
     const footer = el("footer", undefined, "auth-footer");
     footer.append(
-      el("span", "AranyaScan Ecological Survey"),
-      el("span", "Secured with Firebase & Cloud Firestore"),
+      el("span", t("auth_footer_left")),
+      el("span", t("auth_footer_right")),
     );
     panel.append(body, footer);
     shell.append(panel);
@@ -1243,13 +1299,13 @@ function authScreen(readyDeepLink) {
       authUser.uid;
     const heading = el("div", undefined, "auth-heading");
     heading.append(
-      el("h1", "Continue to AranyaScan"),
-      el("p", "Verified session for " + who, "sub"),
+      el("h1", t("auth_continue_app")),
+      el("p", t("auth_verified_session", { who }), "sub"),
     );
     body.append(heading);
     button(
       body,
-      "Open AranyaScan App",
+      t("auth_open_app"),
       async () => {
         try {
           const link = readyDeepLink || (await buildAndroidDeepLink(authUser));
@@ -1265,7 +1321,7 @@ function authScreen(readyDeepLink) {
     switchWrap.style.marginTop = "12px";
     button(
       switchWrap,
-      "Use a different account",
+      t("auth_use_different"),
       async () => {
         await firebaseOps.signOut(firebaseAuth);
         authUser = null;
@@ -1288,16 +1344,14 @@ function authScreen(readyDeepLink) {
     el(
       "h1",
       androidAuthState
-        ? "Verify researcher identity"
+        ? t("auth_verify_identity")
         : authTab === "login"
-          ? "Sign in"
-          : "Create researcher account",
+          ? t("auth_sign_in")
+          : t("auth_create_account"),
     ),
     el(
       "p",
-      authTab === "login"
-        ? "Access field journals, patch trajectories, and synced observations."
-        : "Register your profile to record and synchronize Lantana surveys.",
+      authTab === "login" ? t("auth_login_sub") : t("auth_signup_sub"),
       "sub",
     ),
   );
@@ -1307,8 +1361,8 @@ function authScreen(readyDeepLink) {
   const tabs = el("div", undefined, "m3-tabs");
   tabs.setAttribute("role", "tablist");
   for (const [id, label] of [
-    ["login", "Sign in"],
-    ["signup", "Create account"],
+    ["login", t("auth_tab_signin")],
+    ["signup", t("auth_tab_signup")],
   ]) {
     const selected = authTab === id;
     const btn = el("button", label, "m3-tab");
@@ -1326,10 +1380,10 @@ function authScreen(readyDeepLink) {
 
   if (!phone && otpSentTo) {
     const statusRow = el("div", undefined, "m3-otp-banner");
-    statusRow.append(el("span", "Code sent to " + otpSentTo));
+    statusRow.append(el("span", t("auth_code_sent_to", { phone: otpSentTo })));
     button(
       statusRow,
-      "Change",
+      t("auth_change"),
       () => {
         otpSentTo = "";
         otpConfirmation = null;
@@ -1348,16 +1402,16 @@ function authScreen(readyDeepLink) {
     otpInput.placeholder = "000000";
     body.append(
       m3OutlinedField(
-        "6-digit OTP code",
+        t("auth_otp_label"),
         otpInput,
         "otp-code-input",
-        "Enter the SMS verification code",
+        t("auth_otp_help"),
       ),
     );
 
     const verifyBtn = button(
       body,
-      authTab === "login" ? "Verify & sign in" : "Verify & create account",
+      authTab === "login" ? t("auth_verify_signin") : t("auth_verify_signup"),
       () => verifyPhoneOtp(otpInput.value, verifyBtn),
       "m3-btn-filled btn-block auth-submit",
     );
@@ -1367,10 +1421,12 @@ function authScreen(readyDeepLink) {
 
     const resendRow = el("div", undefined, "actions");
     resendRow.style.justifyContent = "space-between";
-    resendRow.append(el("small", "Didn’t receive an SMS?"));
+    resendRow.append(el("small", t("auth_no_sms")));
     const resendBtn = button(
       resendRow,
-      resendSeconds > 0 ? "Resend in " + resendSeconds + "s" : "Resend code",
+      resendSeconds > 0
+        ? t("auth_resend_in", { s: resendSeconds })
+        : t("auth_resend_code"),
       () => sendPhoneOtp(otpSentTo, resendBtn),
       "m3-btn-text",
     );
@@ -1403,8 +1459,8 @@ function authScreen(readyDeepLink) {
       };
 
       stack.append(
-        m3OutlinedField("Full name", nameInput, "signup-name-input"),
-        m3OutlinedField("Email address", emailInput, "signup-email-input"),
+        m3OutlinedField(t("auth_full_name"), nameInput, "signup-name-input"),
+        m3OutlinedField(t("auth_email"), emailInput, "signup-email-input"),
       );
     }
 
@@ -1448,7 +1504,7 @@ function authScreen(readyDeepLink) {
       location.hostname === "localhost" ||
       location.hostname === "127.0.0.1"
     ) {
-      testHelper = el("button", "Use test number", "m3-inline-link");
+      testHelper = el("button", t("auth_use_test_number"), "m3-inline-link");
       testHelper.type = "button";
       testHelper.onclick = () => {
         countryCode = "+91";
@@ -1465,16 +1521,16 @@ function authScreen(readyDeepLink) {
             emailInput.value = signupEmail;
           }
         }
-        notice("Test mobile +91 99999 99999 filled (OTP code: 123456).");
+        notice(t("auth_test_number_filled"));
       };
     }
 
     stack.append(
       m3OutlinedField(
-        "Mobile number",
+        t("auth_mobile_number"),
         [ccSelect, telInput],
         "phone-number-input",
-        "We'll send a one-time SMS code",
+        t("auth_mobile_help"),
         testHelper,
       ),
     );
@@ -1485,7 +1541,7 @@ function authScreen(readyDeepLink) {
       serverUrlInput.value = syncState.url || "http://localhost:8081";
       serverUrlInput.placeholder = "https://... or http://localhost:8081";
       stack.append(
-        m3OutlinedField("Sync server URL", serverUrlInput, "srv-url"),
+        m3OutlinedField(t("auth_sync_server_url"), serverUrlInput, "srv-url"),
       );
     }
 
@@ -1494,10 +1550,10 @@ function authScreen(readyDeepLink) {
     const otpBtn = button(
       body,
       otpSending
-        ? "Sending OTP…"
+        ? t("auth_sending_otp")
         : authTab === "login"
-          ? "Send login OTP"
-          : "Send sign-up OTP",
+          ? t("auth_send_login_otp")
+          : t("auth_send_signup_otp"),
       () => {
         if (nameInput) signupName = nameInput.value;
         if (emailInput) signupEmail = emailInput.value;
@@ -1554,7 +1610,7 @@ function authScreen(readyDeepLink) {
   body.append(recaptchaHost);
 
   const div = el("div", undefined, "m3-divider");
-  div.append(el("span", "or"));
+  div.append(el("span", t("auth_or")));
   body.append(div);
 
   const gBtn = el("button", undefined, "m3-google-btn");
@@ -1563,7 +1619,7 @@ function authScreen(readyDeepLink) {
     createGoogleSvg(),
     el(
       "span",
-      authTab === "login" ? "Continue with Google" : "Sign up with Google",
+      authTab === "login" ? t("auth_continue_google") : t("auth_signup_google"),
     ),
   );
   gBtn.onclick = () => {
@@ -1587,8 +1643,8 @@ function authScreen(readyDeepLink) {
 
   const footer = el("footer", undefined, "auth-footer");
   footer.append(
-    el("span", "AranyaScan Ecological Survey"),
-    el("span", "Secured with Firebase & Cloud Firestore"),
+    el("span", t("auth_footer_left")),
+    el("span", t("auth_footer_right")),
   );
 
   panel.append(body, footer);
@@ -1623,19 +1679,14 @@ async function home() {
 
   const hero = el("section", undefined, "journal-hero");
   hero.append(
-    el("h1", "Field journal"),
-    el(
-      "p",
-      phone
-        ? "Offline segmentation & repeat patch monitoring"
-        : "Synchronized field observations across patches",
-    ),
+    el("h1", t("journal_title")),
+    el("p", phone ? t("journal_sub_phone") : t("journal_sub_web")),
   );
   const stats = el("div", undefined, "journal-hero-stats");
   for (const [num, lbl] of [
-    [String(records.length), "Visits"],
-    [String(uniquePatches), "Patches"],
-    [String(confirmedCount), "Confirmed"],
+    [String(records.length), t("stat_visits")],
+    [String(uniquePatches), t("stat_patches")],
+    [String(confirmedCount), t("stat_confirmed")],
   ]) {
     const tile = el("div", undefined, "journal-hero-tile");
     tile.append(el("b", num), el("small", lbl));
@@ -1647,8 +1698,8 @@ async function home() {
   if (phone) {
     const headActions = el("div", undefined, "actions");
     headActions.style.marginBottom = "18px";
-    button(headActions, "Import photo", () => Field.pick(), "btn-soft");
-    button(headActions, "Model check", () => Field.example());
+    button(headActions, t("btn_import_photo"), () => Field.pick(), "btn-soft");
+    button(headActions, t("btn_model_check"), () => Field.example());
     main.append(headActions);
   }
 
@@ -1659,24 +1710,31 @@ async function home() {
       svgIcon(
         "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm8-4h-3.17L15 3H9L7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Zm-8 13a5 5 0 1 1 0-10 5 5 0 0 1 0 10Z",
       ),
-      el("span", "Scan patch"),
+      el("span", t("fab_scan_patch")),
     );
     fab.onclick = () => Field.scan("", "Baseline", "");
     main.append(fab);
   }
 
   const bar = el("div", undefined, "section-bar");
-  bar.append(el("h2", "Recent observations"));
-  if (records.length) bar.append(el("small", records.length + " recorded"));
+  bar.append(el("h2", t("section_recent_obs")));
+  if (records.length) {
+    bar.append(
+      el(
+        "small",
+        records.length === 1
+          ? t("count_visit_one")
+          : t("count_visit_many", { n: records.length }),
+      ),
+    );
+  }
   main.append(bar);
 
   if (!records.length) {
     main.append(
       el(
         "div",
-        phone
-          ? "No field visits recorded yet. Select “Scan patch” or “Import photo” to log your first survey."
-          : "No synced visits yet. Upload a patch scan from the AranyaScan Android app to view it here.",
+        phone ? t("empty_journal_phone") : t("empty_journal_web"),
         "empty-state",
       ),
     );
@@ -1706,8 +1764,8 @@ function processingSweep() {
   page("processing");
   $("nav").hidden = true;
   main.append(
-    el("h1", "Saving observation"),
-    el("p", "Running segmentation and writing survey metadata…", "sub"),
+    el("h1", t("saving_title")),
+    el("p", t("saving_sub"), "sub"),
   );
 }
 
@@ -1800,21 +1858,21 @@ function photoControls(visit, view) {
   if (mask)
     outline = button(
       actions,
-      "Hide mask",
+      t("btn_hide_mask"),
       () => {
         showMask = !showMask;
         mask.hidden = !showMask;
-        outline.textContent = showMask ? "Hide mask" : "Show mask";
+        outline.textContent = showMask ? t("btn_hide_mask") : t("btn_show_mask");
       },
       "btn-soft",
     );
   if (phone) {
-    const toggle = button(actions, "Show depth map", () => {
+    const toggle = button(actions, t("btn_show_depth"), () => {
       visible = !visible;
       render();
       if (visible && !loading && !depth) {
         loading = true;
-        status.textContent = "Preparing depth map…";
+        status.textContent = t("depth_preparing");
         Field.photoDepth(visit.id);
       }
     });
@@ -1831,12 +1889,12 @@ function photoControls(visit, view) {
         mask.hidden = show || !showMask;
         outline.hidden = show;
       }
-      toggle.textContent = visible ? "Hide depth map" : "Show depth map";
+      toggle.textContent = visible ? t("btn_hide_depth") : t("btn_show_depth");
       toggle.setAttribute("aria-pressed", String(visible));
       status.textContent = visible
         ? show
-          ? "Amber is nearer. Blue is farther."
-          : "Preparing depth map…"
+          ? t("depth_legend")
+          : t("depth_preparing")
         : "";
     }
     receiveDepth = (encoded) => {
@@ -1847,7 +1905,7 @@ function photoControls(visit, view) {
         visible = false;
         render();
         if (wasVisible)
-          status.textContent = "Depth map unavailable. Tap to try again.";
+          status.textContent = t("depth_unavailable");
       } else if (visible) render();
     };
   }
@@ -1861,27 +1919,22 @@ function photoDepthResult(id, encoded) {
 }
 
 function identificationHelp(v) {
-  if (v.identity === "closeup_match")
-    return "The close-up resembles Lantana. A wider view is needed to estimate cover.";
+  if (v.identity === "closeup_match") return t("help_closeup");
   if (v.identity === "unidentified") {
-    if (v.identificationReason === "blur")
-      return "The leaves were out of focus. Try again with the phone held steady.";
-    if (v.identificationReason === "inconsistent")
-      return "Only some views resembled Lantana. Try again with the same plant centred.";
-    return "Insufficient visual evidence to confirm Lantana. Capture a clearer view of leaves or flower clusters.";
+    if (v.identificationReason === "blur") return t("help_blur");
+    if (v.identificationReason === "inconsistent") return t("help_inconsistent");
+    return t("help_no_match");
   }
   if (v.identity === "likely_lantana")
-    return v.review
-      ? "Some frames were uncertain. Verify the highlighted canopy mask below."
-      : "Highlighted canopy mask indicates predicted Lantana coverage.";
-  return "Legacy observation recorded without species classification.";
+    return v.review ? t("help_likely_review") : t("help_likely_ok");
+  return t("help_legacy");
 }
 
 function importing() {
   page("import");
   main.append(
-    el("h1", "Analysing photograph"),
-    el("p", "Segmenting foliage and computing visible cover…", "sub"),
+    el("h1", t("importing_title")),
+    el("p", t("importing_sub"), "sub"),
   );
 }
 
@@ -1904,7 +1957,7 @@ async function detail(id) {
     const backBar = el("div", undefined, "breadcrumb-bar");
     button(
       backBar,
-      lastDetailOrigin === "map" ? "← Back to patch map" : "← Back to journal",
+      lastDetailOrigin === "map" ? t("back_to_map") : t("back_to_journal"),
       () => (lastDetailOrigin === "map" ? map() : home()),
       "btn-ghost",
     );
@@ -1914,27 +1967,27 @@ async function detail(id) {
       el(
         "h1",
         result.identity === "unidentified"
-          ? "Unconfirmed observation"
+          ? t("obs_unconfirmed_title")
           : identityLabel(result),
       ),
-      el("p", patchName(v) + " · " + v.phase + " · " + time(v), "sub"),
+      el("p", patchName(v) + " · " + tPhase(v.phase) + " · " + time(v), "sub"),
     );
 
     const kpis = el("section", undefined, "m3-metrics-row");
     for (const [lbl, val, accent] of [
       [
-        "Visible cover",
+        t("kpi_visible_cover"),
         result.cover == null ? "—" : result.cover.toFixed(1) + "%",
         true,
       ],
       [
-        "Canopy height",
+        t("kpi_canopy_height"),
         v.photoCheck || v.height == null ? "—" : v.height.toFixed(2) + " m",
         false,
       ],
       [
-        "GPS accuracy",
-        v.accuracy == null ? "No fix" : "±" + Math.round(v.accuracy) + " m",
+        t("kpi_gps_accuracy"),
+        v.accuracy == null ? t("kpi_no_fix") : "±" + Math.round(v.accuracy) + " m",
         false,
       ],
     ]) {
@@ -1954,29 +2007,28 @@ async function detail(id) {
 
     const metaSec = el("section", undefined, "m3-tonal-section");
     metaSec.append(
-      el("h3", "Telemetry & coordinates"),
+      el("h3", t("section_telemetry")),
       el(
         "p",
         v.lat == null
-          ? "GPS coordinates unavailable (imported photo or obstructed sky view)."
+          ? t("gps_unavailable")
           : v.lat.toFixed(5) +
               ", " +
               v.lon.toFixed(5) +
               " · " +
-              v.source +
+              tSource(v.source) +
               " · " +
-              v.frames +
-              (v.frames === 1 ? " frame" : " frames"),
+              (v.frames === 1 ? t("frame_one") : t("frame_many", { n: v.frames })),
         "sub",
       ),
     );
     if (v.researcherName) {
-      metaSec.append(el("small", "Recorded by " + v.researcherName));
+      metaSec.append(el("small", t("recorded_by", { name: v.researcherName })));
     }
     if (v.closeup) {
       const cuSec = el("div");
       cuSec.style.marginTop = "14px";
-      cuSec.append(el("h3", "Close-up verification"), photo(v.closeup, null));
+      cuSec.append(el("h3", t("closeup_verification")), photo(v.closeup, null));
       metaSec.append(cuSec);
     }
     main.append(metaSec);
@@ -1987,11 +2039,11 @@ async function detail(id) {
     if (!v.photoCheck && v.biomass) {
       const bioSec = el("section", undefined, "m3-tonal-section");
       bioSec.append(
-        el("h3", "Allometric dry biomass"),
+        el("h3", t("section_biomass")),
         el(
           "p",
           v.biomass.estimate.toFixed(2) +
-            " kg/m² (interval " +
+            " kg/m² (" +
             v.biomass.low.toFixed(2) +
             "–" +
             v.biomass.high.toFixed(2) +
@@ -2016,7 +2068,7 @@ async function detail(id) {
         pair.append(side);
       }
       diffSec.append(
-        el("h3", "Longitudinal comparison vs. baseline"),
+        el("h3", t("section_comparison")),
         pair,
         el(
           "p",
@@ -2025,9 +2077,8 @@ async function detail(id) {
             v.cover != null &&
             base.cover != null &&
             v.model === base.model
-            ? (v.cover - base.cover).toFixed(1) +
-                " percentage points cover delta"
-            : "Cover delta requires two measured visits with matching model version.",
+            ? t("cover_delta", { delta: (v.cover - base.cover).toFixed(1) })
+            : t("cover_delta_unavailable"),
           "sub",
         ),
       );
@@ -2036,7 +2087,7 @@ async function detail(id) {
 
     if (phone) {
       const revisitSec = el("section", undefined, "m3-tonal-section");
-      revisitSec.append(el("h3", "Follow-up field survey"));
+      revisitSec.append(el("h3", t("section_followup")));
       const actions = el("div", undefined, "actions");
       if (
         result.identity === "unidentified" ||
@@ -2044,19 +2095,22 @@ async function detail(id) {
       ) {
         button(
           actions,
-          "Retake view",
+          t("btn_retake_view"),
           () => Field.scan(v.patch, v.phase, ""),
           "btn-soft",
         );
       }
       const stages = el("select");
-      stages.setAttribute("aria-label", "Revisit stage");
-      for (const s of ["After clearance", "Regrowth", "Baseline"])
-        stages.append(el("option", s));
+      stages.setAttribute("aria-label", t("section_followup"));
+      for (const s of ["After clearance", "Regrowth", "Baseline"]) {
+        const opt = el("option", tPhase(s));
+        opt.value = s;
+        stages.append(opt);
+      }
       actions.append(stages);
       button(
         actions,
-        "Record follow-up visit",
+        t("btn_record_followup"),
         () => Field.scan(v.patch, stages.value, v.id),
         "btn-primary",
       );
@@ -2277,7 +2331,7 @@ function renderSelectedPatchCard(selected) {
   const titleWrap = el("div", undefined, "gm-patch-card-title");
   titleWrap.append(
     el("h4", selected.label),
-    el("span", selected.latestPhase, "m3-status-chip chip-possible"),
+    el("span", tPhase(selected.latestPhase), "m3-status-chip chip-possible"),
   );
   const closeBtn = el("button", undefined, "gm-patch-card-close");
   closeBtn.type = "button";
@@ -2301,11 +2355,12 @@ function renderSelectedPatchCard(selected) {
     "p",
     identityLabel({ identity: selected.latestIdentity }) +
       (selected.latestCover != null
-        ? " · " + selected.latestCover.toFixed(1) + "% cover"
+        ? " · " + t("map_card_cover", { cover: selected.latestCover.toFixed(1) })
         : "") +
       " · " +
-      selected.visitCount +
-      (selected.visitCount === 1 ? " visit" : " visits"),
+      (selected.visitCount === 1
+        ? t("count_visit_one")
+        : t("count_visit_many", { n: selected.visitCount })),
     "gm-patch-card-meta",
   );
   const distEl = el("p", distText, "gm-patch-card-dist");
@@ -2314,20 +2369,20 @@ function renderSelectedPatchCard(selected) {
   const acts = el("div", undefined, "gm-patch-card-actions");
   const openBtn = button(
     acts,
-    "Open visit",
+    t("map_card_open_visit"),
     (e) => {
       e.stopPropagation();
       detail(selected.latestVisit.id);
     },
     "m3-btn-tonal",
   );
-  openBtn.setAttribute("aria-label", "Open visit for " + selected.label);
+  openBtn.setAttribute("aria-label", t("map_card_open_visit") + " · " + selected.label);
 
   if (phone) {
     const nextStage = nextFollowUpStage(selected.latestPhase);
     button(
       acts,
-      "Follow-up",
+      t("map_card_followup"),
       (e) => {
         e.stopPropagation();
         Field.scan(selected.patch, nextStage, selected.latestVisit.id);
@@ -2337,7 +2392,7 @@ function renderSelectedPatchCard(selected) {
     if (typeof Field.pickAt === "function") {
       button(
         acts,
-        "Import",
+        t("map_card_import"),
         (e) => {
           e.stopPropagation();
           Field.pickAt(
@@ -2375,10 +2430,7 @@ function refreshPatchMatchUi(shouldPan) {
     mapUiRefs;
   if (radiusPill) {
     radiusPill.textContent =
-      (activeMapType[0].toUpperCase() + activeMapType.slice(1)) +
-      " · " +
-      patchMatchRadiusM +
-      " m";
+      mapTypeLabel(activeMapType) + " · " + patchMatchRadiusM + " m";
   }
   if (hudPill) {
     hudPill.replaceChildren();
@@ -2387,7 +2439,8 @@ function refreshPatchMatchUi(shouldPan) {
         el("span", "", "gm-hud-dot pinned"),
         el(
           "span",
-          "Pin · " +
+          t("map_pin_prefix") +
+            " · " +
             pinnedPosition.lat.toFixed(5) +
             ", " +
             pinnedPosition.lng.toFixed(5),
@@ -2411,13 +2464,13 @@ function refreshPatchMatchUi(shouldPan) {
     } else {
       hudPill.append(
         el("span", "", "gm-hud-dot"),
-        el("span", "Tap Locate or tap map to pin"),
+        el("span", t("map_hud_idle")),
       );
     }
   }
   if (trackBtn) {
     trackBtn.setAttribute("aria-pressed", String(liveTrackingEnabled));
-    trackBtn.textContent = liveTrackingEnabled ? "● Live" : "Live";
+    trackBtn.textContent = liveTrackingEnabled ? t("map_live_on") : t("map_live_off");
   }
 
   /* Surface any Maps auth / key / GPS errors in a visible role="alert" banner */
@@ -2428,7 +2481,7 @@ function refreshPatchMatchUi(shouldPan) {
   if (errLines.length) {
     const box = el("div", undefined, "gm-alert-box");
     box.setAttribute("role", "alert");
-    box.append(el("strong", "Google Maps / Positioning status"));
+    box.append(el("strong", t("map_status_title")));
     for (const msg of errLines) box.append(el("div", msg));
     if (mapsRuntimeError && mapsRuntimeError.includes("GOOGLE_MAPS_CLIENT_KEY")) {
       const tip = el("div");
@@ -2513,10 +2566,12 @@ function refreshPatchMatchUi(shouldPan) {
   if (matched) {
     const headRow = el("div", undefined, "match-panel-head");
     headRow.append(
-      el("h3", "Matched existing patch · " + matched.label),
+      el("h3", t("map_matched_title", { label: matched.label })),
       el(
         "span",
-        matched.gpsOverlap ? "High GPS overlap" : "Within " + patchMatchRadiusM + " m",
+        matched.gpsOverlap
+          ? t("map_high_overlap")
+          : t("map_within_radius", { r: patchMatchRadiusM }),
         "m3-status-chip chip-matched",
       ),
     );
@@ -2529,31 +2584,35 @@ function refreshPatchMatchUi(shouldPan) {
           compassLabel(matched.bearingDeg) +
           " (" +
           Math.round(matched.bearingDeg) +
-          "°) · Latest stage: " +
-          matched.latestPhase +
+          "°) · " +
+          t("map_latest_stage", { stage: tPhase(matched.latestPhase) }) +
           " · " +
-          matched.visitCount +
-          (matched.visitCount === 1 ? " recorded visit" : " recorded visits"),
+          (matched.visitCount === 1
+            ? t("map_recorded_one")
+            : t("map_recorded_many", { n: matched.visitCount })),
         "sub",
       ),
     );
     const acts = el("div", undefined, "actions");
     if (phone) {
       const stages = el("select");
-      stages.setAttribute("aria-label", "Follow-up stage");
-      for (const s of ["After clearance", "Regrowth", "Baseline"])
-        stages.append(el("option", s));
+      stages.setAttribute("aria-label", t("section_followup"));
+      for (const s of ["After clearance", "Regrowth", "Baseline"]) {
+        const opt = el("option", tPhase(s));
+        opt.value = s;
+        stages.append(opt);
+      }
       acts.append(stages);
       button(
         acts,
-        "Match & scan follow-up",
+        t("map_btn_match_scan"),
         () => Field.scan(matched.patch, stages.value, matched.latestVisit.id),
         "m3-btn-filled",
       );
       if (activeRefPos && typeof Field.pickAt === "function") {
         button(
           acts,
-          "Import photo for patch",
+          t("map_btn_import_patch"),
           () =>
             Field.pickAt(
               activeRefPos.lat,
@@ -2568,14 +2627,14 @@ function refreshPatchMatchUi(shouldPan) {
     }
     button(
       acts,
-      "Open patch history",
+      t("map_btn_open_history"),
       () => detail(matched.latestVisit.id),
       "m3-btn-text",
     );
     if (pinnedPosition) {
       button(
         acts,
-        "Clear pin",
+        t("map_btn_clear_pin"),
         () => {
           pinnedPosition = null;
           refreshPatchMatchUi(false);
@@ -2585,32 +2644,23 @@ function refreshPatchMatchUi(shouldPan) {
     }
     panel.append(acts);
   } else if (activeRefPos && topCandidate) {
+    const distStr =
+      formatDistance(topCandidate.distanceM) + " " + compassLabel(topCandidate.bearingDeg);
     const headRow = el("div", undefined, "match-panel-head");
     headRow.append(
       el(
         "h3",
-        (pinnedPosition ? "Pinned spot · no " : "No ") +
-          "existing patch within " +
-          patchMatchRadiusM +
-          " m",
+        pinnedPosition
+          ? t("map_pinned_no_patch", { r: patchMatchRadiusM })
+          : t("map_no_patch_within", { r: patchMatchRadiusM }),
       ),
-      el(
-        "span",
-        "Nearest: " + formatDistance(topCandidate.distanceM) + " " + compassLabel(topCandidate.bearingDeg),
-        "m3-status-chip chip-possible",
-      ),
+      el("span", t("map_nearest_chip", { dist: distStr }), "m3-status-chip chip-possible"),
     );
     panel.append(
       headRow,
       el(
         "p",
-        "Closest recorded patch is " +
-          topCandidate.label +
-          " (" +
-          formatDistance(topCandidate.distanceM) +
-          " " +
-          compassLabel(topCandidate.bearingDeg) +
-          "). Walk closer, widen the radius, or record/import a new baseline patch here.",
+        t("map_closest_desc", { label: topCandidate.label, dist: distStr }),
         "sub",
       ),
     );
@@ -2619,7 +2669,7 @@ function refreshPatchMatchUi(shouldPan) {
       if (typeof Field.pickAt === "function") {
         button(
           acts,
-          pinnedPosition ? "Import photo at pin" : "Import photo here",
+          pinnedPosition ? t("map_btn_import_pin") : t("map_btn_import_here"),
           () =>
             Field.pickAt(
               activeRefPos.lat,
@@ -2633,14 +2683,14 @@ function refreshPatchMatchUi(shouldPan) {
       }
       button(
         acts,
-        "Start new Baseline scan",
+        t("map_btn_new_baseline"),
         () => Field.scan("", "Baseline", ""),
         "m3-btn-tonal",
       );
     }
     button(
       acts,
-      "Focus " + topCandidate.label,
+      t("map_btn_focus", { label: topCandidate.label }),
       () => {
         if (activeMapController) {
           activeMapController.focusPatch(topCandidate);
@@ -2656,7 +2706,7 @@ function refreshPatchMatchUi(shouldPan) {
     if (pinnedPosition) {
       button(
         acts,
-        "Clear pin",
+        t("map_btn_clear_pin"),
         () => {
           pinnedPosition = null;
           refreshPatchMatchUi(false);
@@ -2669,22 +2719,16 @@ function refreshPatchMatchUi(shouldPan) {
     panel.append(
       el(
         "h3",
-        pinnedPosition
-          ? "Map pin selected · ready to import photo"
-          : "GPS locked · ready for first geotagged patch",
+        pinnedPosition ? t("map_pin_ready_title") : t("map_gps_ready_title"),
       ),
-      el(
-        "p",
-        "No geotagged patches recorded yet. Scan or import a photograph to plot your first baseline patch at this location.",
-        "sub",
-      ),
+      el("p", t("map_no_geotagged_yet"), "sub"),
     );
     const acts = el("div", undefined, "actions");
     if (phone) {
       if (typeof Field.pickAt === "function") {
         button(
           acts,
-          pinnedPosition ? "Import photo at pin" : "Import photo here",
+          pinnedPosition ? t("map_btn_import_pin") : t("map_btn_import_here"),
           () =>
             Field.pickAt(
               activeRefPos.lat,
@@ -2698,7 +2742,7 @@ function refreshPatchMatchUi(shouldPan) {
       }
       button(
         acts,
-        "Start Baseline scan",
+        t("map_btn_start_baseline"),
         () => Field.scan("", "Baseline", ""),
         "m3-btn-tonal",
       );
@@ -2706,7 +2750,7 @@ function refreshPatchMatchUi(shouldPan) {
     if (pinnedPosition) {
       button(
         acts,
-        "Clear pin",
+        t("map_btn_clear_pin"),
         () => {
           pinnedPosition = null;
           refreshPatchMatchUi(false);
@@ -2717,12 +2761,8 @@ function refreshPatchMatchUi(shouldPan) {
     if (acts.children.length) panel.append(acts);
   } else {
     panel.append(
-      el("h3", "Spatial Patch Match & Geotagged Import"),
-      el(
-        "p",
-        "Tap “Locate me” for live GPS Patch Match, or tap any spot on Google Maps to pin a location and import a photo directly onto the map.",
-        "sub",
-      ),
+      el("h3", t("map_intro_title")),
+      el("p", t("map_intro_sub"), "sub"),
     );
   }
   matchSlot.append(panel);
@@ -2730,19 +2770,14 @@ function refreshPatchMatchUi(shouldPan) {
   /* Update Geotagged Patches List (nearest-first when positioned) */
   if (countLabel) {
     countLabel.textContent =
-      ranked.length +
-      (ranked.length === 1 ? " patch" : " patches") +
-      (livePosition ? " · sorted by distance" : "");
+      (ranked.length === 1
+        ? t("map_patch_one")
+        : t("map_patch_many", { n: ranked.length })) +
+      (livePosition ? " · " + t("map_sorted_distance") : "");
   }
   listSlot.replaceChildren();
   if (!ranked.length) {
-    listSlot.append(
-      el(
-        "div",
-        "No geotagged visits yet. Field scans recorded with an active GPS fix plot automatically here.",
-        "empty-state",
-      ),
-    );
+    listSlot.append(el("div", t("map_empty_patches"), "empty-state"));
     return;
   }
   const listWrap = el("div", undefined, "m3-list");
@@ -2768,7 +2803,12 @@ function refreshPatchMatchUi(shouldPan) {
       el("span", p.label),
       el(
         "span",
-        "· " + p.latestPhase + " · " + p.visitCount + (p.visitCount === 1 ? " visit" : " visits"),
+        "· " +
+          tPhase(p.latestPhase) +
+          " · " +
+          (p.visitCount === 1
+            ? t("count_visit_one")
+            : t("count_visit_many", { n: p.visitCount })),
         "row-phase",
       ),
     );
@@ -2790,7 +2830,7 @@ function refreshPatchMatchUi(shouldPan) {
     }
     metric.append(
       p.matchTier === "exact"
-        ? el("span", "Matched", "m3-status-chip chip-matched")
+        ? el("span", t("map_chip_matched"), "m3-status-chip chip-matched")
         : el(
             "span",
             identityLabel({ identity: p.latestIdentity }),
@@ -2957,8 +2997,12 @@ async function map() {
 
   /* Compact Single-Row Header */
   const head = el("div", undefined, "map-head");
-  head.append(el("h1", "Patch map"));
-  const radiusPill = el("button", "Hybrid · " + patchMatchRadiusM + " m", "map-radius-pill");
+  head.append(el("h1", t("map_title")));
+  const radiusPill = el(
+    "button",
+    mapTypeLabel(activeMapType) + " · " + patchMatchRadiusM + " m",
+    "map-radius-pill",
+  );
   radiusPill.type = "button";
   head.append(radiusPill);
   main.append(head);
@@ -2977,7 +3021,7 @@ async function map() {
   const hudPill = el("div", undefined, "gm-hud-pill");
   const layersBtn = el("button", undefined, "gm-circle-btn");
   layersBtn.type = "button";
-  layersBtn.setAttribute("aria-label", "Map layers and match radius");
+  layersBtn.setAttribute("aria-label", t("map_type_label"));
   layersBtn.append(
     svgIcon(
       "M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z",
@@ -2989,13 +3033,13 @@ async function map() {
   /* Floating Layers & Match Radius Popover */
   const layersSheet = el("div", undefined, "gm-layers-sheet");
   layersSheet.hidden = true;
-  layersSheet.append(el("span", "Map type", "gm-sheet-label"));
+  layersSheet.append(el("span", t("map_type_label"), "gm-sheet-label"));
   const typeGrid = el("div", undefined, "gm-chip-grid");
   for (const [id, lbl] of [
-    ["hybrid", "Hybrid"],
-    ["satellite", "Satellite"],
-    ["terrain", "Terrain"],
-    ["roadmap", "Map"],
+    ["hybrid", t("map_type_hybrid")],
+    ["satellite", t("map_type_satellite")],
+    ["terrain", t("map_type_terrain")],
+    ["roadmap", t("map_type_roadmap")],
   ]) {
     const c = el("button", lbl, "m3-filter-chip");
     c.type = "button";
@@ -3011,7 +3055,7 @@ async function map() {
   }
   layersSheet.append(typeGrid);
 
-  layersSheet.append(el("span", "Patch match radius", "gm-sheet-label"));
+  layersSheet.append(el("span", t("map_radius_label"), "gm-sheet-label"));
   const radiusGrid = el("div", undefined, "gm-radius-grid");
   for (const r of [15, 25, 50, 100]) {
     const c = el("button", r + " m", "m3-filter-chip");
@@ -3071,7 +3115,7 @@ async function map() {
 
   const bar = el("div", undefined, "section-bar");
   const countLabel = el("small", "");
-  bar.append(el("h2", "Geotagged patches"), countLabel);
+  bar.append(el("h2", t("map_section_patches")), countLabel);
   main.append(bar);
 
   const listSlot = el("div");
@@ -3206,7 +3250,7 @@ function settings() {
   }
   page("settings");
   const head = el("div", undefined, "page-head");
-  head.append(el("h1", "Account & settings"));
+  head.append(el("h1", t("settings_title")));
   main.append(head);
 
   const label = currentIdentityLabel();
@@ -3234,13 +3278,13 @@ function settings() {
     .filter((x) => x && x !== label)
     .join(" · ");
   if (detailsLine) meta.append(el("p", detailsLine, "sub"));
-  const methodLabel = isPhoneProvider ? "Mobile OTP" : "Google Account";
+  const methodLabel = isPhoneProvider ? t("provider_phone") : t("provider_google");
   meta.append(
     el(
       "small",
       phone
-        ? methodLabel + " · Cloud Firestore sync active"
-        : "Authenticated via Firebase " + methodLabel + " · Cloud Firestore",
+        ? t("settings_sub_phone", { method: methodLabel })
+        : t("settings_sub_web", { method: methodLabel }),
     ),
   );
   ident.append(meta);
@@ -3249,7 +3293,7 @@ function settings() {
   const acctActions = el("div", undefined, "m3-account-actions");
   button(
     acctActions,
-    editingProfile ? "Close edit" : "Edit profile",
+    editingProfile ? t("btn_close_edit") : t("btn_edit_profile"),
     () => {
       editingProfile = !editingProfile;
       if (editingProfile) {
@@ -3262,11 +3306,11 @@ function settings() {
     "m3-btn-tonal",
   );
   if (phone) {
-    button(acctActions, "Sign out", () => Field.signOutSync(), "m3-btn-error");
+    button(acctActions, t("btn_sign_out"), () => Field.signOutSync(), "m3-btn-error");
   } else {
     button(
       acctActions,
-      "Sign out",
+      t("btn_sign_out"),
       async () => {
         stopFirestoreListeners();
         await firebaseOps.signOut(firebaseAuth);
@@ -3278,7 +3322,7 @@ function settings() {
         editingProfile = false;
         confirmDeleteAccount = false;
         needsProfileCompletion = false;
-        notice("Signed out.");
+        notice(t("auth_signed_out"));
         authScreen();
       },
       "m3-btn-error",
@@ -3289,7 +3333,7 @@ function settings() {
 
   if (editingProfile) {
     const editSec = el("section", undefined, "m3-tonal-section");
-    editSec.append(el("h3", "Edit researcher profile"));
+    editSec.append(el("h3", t("edit_profile_title")));
     const stack = el("div", undefined, "m3-form-stack");
     stack.style.marginTop = "12px";
 
@@ -3314,12 +3358,12 @@ function settings() {
     };
 
     stack.append(
-      m3OutlinedField("Full name", nameInput, "edit-profile-name"),
+      m3OutlinedField(t("auth_full_name"), nameInput, "edit-profile-name"),
       m3OutlinedField(
-        lockEmail ? "Email address" : "Email address (optional)",
+        lockEmail ? t("auth_email") : t("auth_email_optional"),
         emailInput,
         "edit-profile-email",
-        lockEmail ? "Managed by your Google Account" : "",
+        lockEmail ? t("auth_email_managed_google") : "",
       ),
     );
     editSec.append(stack);
@@ -3334,14 +3378,14 @@ function settings() {
     editBtns.style.marginTop = "16px";
     const saveBtn = button(
       editBtns,
-      profileSaving ? "Saving…" : "Save changes",
+      profileSaving ? t("auth_saving") : t("btn_save_changes"),
       () => saveProfileChanges(nameInput.value, emailInput.value, false),
       "m3-btn-filled",
     );
     saveBtn.disabled = profileSaving;
     button(
       editBtns,
-      "Cancel",
+      t("btn_cancel"),
       () => {
         editingProfile = false;
         profileSaving = false;
@@ -3354,54 +3398,83 @@ function settings() {
     main.append(editSec);
   }
 
+  /* Preferences (Language selector for Web & Android) */
+  const prefBar = el("div", undefined, "section-bar");
+  prefBar.append(el("h2", t("section_preferences")));
+  main.append(prefBar);
+
+  const prefList = el("div", undefined, "m3-list");
+  const langRow = el("div", undefined, "m3-settings-row");
+  const langCopy = el("div", undefined, "m3-settings-copy");
+  langCopy.append(el("b", t("language_label")), el("small", t("language_subtitle")));
+  langRow.append(langCopy, createLanguageSelect(false));
+  prefList.append(langRow);
+  main.append(prefList);
+
   if (phone) {
     const bar = el("div", undefined, "section-bar");
-    bar.append(el("h2", "Field tools & configuration"));
+    bar.append(el("h2", t("section_field_tools")));
     main.append(bar);
 
     const listWrap = el("div", undefined, "m3-list");
+    const pendingCount = Number(sync.pendingCount || 0);
+    const syncDesc =
+      pendingCount === 0
+        ? t("row_cloud_sync_ok")
+        : (pendingCount === 1
+            ? t("row_cloud_sync_pending_one")
+            : t("row_cloud_sync_pending_many", { n: pendingCount })) +
+          (sync.lastSyncError ? " · " + sync.lastSyncError : "");
     settingsRow(
       listWrap,
-      "Sync server endpoint",
+      t("row_cloud_sync"),
+      syncDesc,
+      t("btn_sync_now"),
+      () => Field.syncNow(),
+      pendingCount > 0 ? "m3-btn-filled" : "m3-btn-tonal",
+    );
+    settingsRow(
+      listWrap,
+      t("row_sync_endpoint"),
       sync.url || "http://localhost:8081",
-      "Configure",
+      t("btn_configure"),
       () => Field.setup(),
     );
     settingsRow(
       listWrap,
-      "ARCore depth sensor",
-      "Calibrate metric camera sweep depth estimation",
-      "Configure",
+      t("row_arcore"),
+      t("row_arcore_sub"),
+      t("btn_configure"),
       () => Field.setupDepth(),
     );
     settingsRow(
       listWrap,
-      "Import archive photograph",
-      "Run SqueezeNet segmentation on an existing image",
-      "Import",
+      t("row_import_archive"),
+      t("row_import_archive_sub"),
+      t("btn_import"),
       () => Field.pick(),
       "m3-btn-tonal",
     );
     settingsRow(
       listWrap,
-      "Reference model check",
-      "Validate bundled ONNX weights on CC0 sample",
-      "Run check",
+      t("row_model_check"),
+      t("row_model_check_sub"),
+      t("btn_run_check"),
       () => Field.example(),
     );
     main.append(listWrap);
   }
 
   const acctBarTitle = el("div", undefined, "section-bar");
-  acctBarTitle.append(el("h2", "Account management"));
+  acctBarTitle.append(el("h2", t("section_account_mgmt")));
   main.append(acctBarTitle);
 
   const mgmtList = el("div", undefined, "m3-list");
   settingsRow(
     mgmtList,
-    "Delete account",
-    "Permanently remove your researcher profile and Firebase authentication account",
-    "Delete account",
+    t("row_delete_account"),
+    t("row_delete_account_sub"),
+    t("row_delete_account"),
     () => {
       if (phone) {
         Field.deleteAccount();
@@ -3418,23 +3491,20 @@ function settings() {
     const danger = el("section", undefined, "m3-danger-box");
     danger.setAttribute("role", "alert");
     danger.append(
-      el("h3", "Permanently delete your account?"),
-      el(
-        "p",
-        "This removes your researcher profile from Cloud Firestore and permanently deletes your Firebase Authentication account. This action cannot be undone.",
-      ),
+      el("h3", t("delete_confirm_title")),
+      el("p", t("delete_confirm_body")),
     );
     const dActions = el("div", undefined, "actions");
     const confirmBtn = button(
       dActions,
-      deletingAccount ? "Deleting…" : "Confirm permanent delete",
+      deletingAccount ? t("btn_deleting") : t("btn_confirm_delete"),
       () => deleteWebAccount(),
       "m3-btn-error",
     );
     confirmBtn.disabled = deletingAccount;
     const cancelBtn = button(
       dActions,
-      "Cancel",
+      t("btn_cancel"),
       () => {
         confirmDeleteAccount = false;
         settings();
@@ -3448,16 +3518,9 @@ function settings() {
 
   const aboutSec = el("section", undefined, "m3-tonal-section");
   aboutSec.append(
-    el("h3", "Model & scientific attribution"),
-    el(
-      "p",
-      "On-device recognition runs SqueezeNet 1.1 with a 1×1 segmentation head trained on Indian Lantana camara observations, synced to Cloud Firestore (aranyascan-db).",
-      "sub",
-    ),
-    el(
-      "small",
-      "Benchmark photograph by Maina Tudu (CC0). Full dataset attribution in data/CREDITS.md.",
-    ),
+    el("h3", t("section_about")),
+    el("p", t("about_desc"), "sub"),
+    el("small", t("about_credit")),
   );
   main.append(aboutSec);
 }
@@ -3465,22 +3528,19 @@ function settings() {
 function exampleResult(frame, mask, cover) {
   page("example");
   const backRow = el("div", undefined, "breadcrumb-bar");
-  button(backRow, "← Back to account", () => settings(), "btn-ghost");
+  button(backRow, t("back_to_account"), () => settings(), "btn-ghost");
   main.append(
     backRow,
-    el("h1", "Reference model verification"),
+    el("h1", t("diag_title")),
     el(
       "p",
       cover == null
-        ? "Species unidentified"
-        : cover.toFixed(1) + "% predicted visible Lantana cover",
+        ? t("diag_unidentified")
+        : t("diag_cover_pred", { cover: cover.toFixed(1) }),
       "sub",
     ),
     photo(frame, mask),
-    el(
-      "small",
-      "Training image · Maina Tudu, CC0. Excluded from saved survey records.",
-    ),
+    el("small", t("diag_credit")),
   );
 }
 
@@ -3611,6 +3671,7 @@ async function initWebAuth() {
 $("journal").onclick = home;
 $("map").onclick = map;
 $("settings").onclick = settings;
+i18n.applyStaticChrome();
 
 if (phone) {
   if (isLoggedIn()) home();

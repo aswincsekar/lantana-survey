@@ -92,6 +92,12 @@ body {
   font:
     400 14px/20px "Google Sans",
     Roboto,
+    "Noto Sans",
+    "Noto Sans Devanagari",
+    "Noto Sans Gujarati",
+    "Noto Sans Tamil",
+    "Noto Sans Telugu",
+    "Noto Sans Kannada",
     system-ui,
     -apple-system,
     sans-serif;
@@ -1665,10 +1671,37 @@ button svg {
   min-width: 0;
 }
 
-.m3-settings-row button {
+.m3-settings-row button,
+.m3-settings-row select {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.m3-settings-row button {
   padding: 0 18px;
+}
+
+.m3-lang-select {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.m3-lang-select:hover {
+  background: var(--md-sys-color-surface-container);
+}
+
+.auth-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .m3-settings-copy b {

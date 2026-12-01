@@ -81,12 +81,37 @@ public final class UploadJob extends JobService {
     }
   }
 
-  static int putVisit(String url, String id, String token, byte[] body) throws Exception {
-    HttpURLConnection conn = (HttpURLConnection) new URL(url + "/visits/" + id).openConnection();
+  static final class PutResult {
+    final int code;
+    final String body;
+
+    PutResult(int code, String body) {
+      this.code = code;
+      this.body = body;
+    }
+  }
+
+  static final class SyncOutcome {
+    final int uploaded;
+    final int remaining;
+    final boolean retry;
+    final String error;
+
+    SyncOutcome(int uploaded, int remaining, boolean retry, String error) {
+      this.uploaded = uploaded;
+      this.remaining = remaining;
+      this.retry = retry;
+      this.error = error;
+    }
+  }
+
+  static PutResult putVisit(String url, String id, String token, byte[] body) throws Exception {
+    String base = url.trim().replaceAll("/+$", "");
+    HttpURLConnection conn = (HttpURLConnection) new URL(base + "/visits/" + id).openConnection();
     try {
       conn.setInstanceFollowRedirects(false);
       conn.setConnectTimeout(10000);
-      conn.setReadTimeout(15000);
+      conn.setReadTimeout(20000);
       conn.setRequestMethod("PUT");
       conn.setDoOutput(true);
       conn.setRequestProperty("Content-Type", "application/json");
@@ -95,47 +120,120 @@ public final class UploadJob extends JobService {
       try (OutputStream out = conn.getOutputStream()) {
         out.write(body);
       }
-      return conn.getResponseCode();
+      int code = conn.getResponseCode();
+      InputStream stream = code >= 200 && code < 400 ? conn.getInputStream() : conn.getErrorStream();
+      String text = "";
+      if (stream != null) {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        byte[] chunk = new byte[4096];
+        int n;
+        while ((n = stream.read(chunk)) > 0) buf.write(chunk, 0, n);
+        text = new String(buf.toByteArray(), StandardCharsets.UTF_8);
+      }
+      return new PutResult(code, text);
     } finally {
       conn.disconnect();
     }
+  }
+
+  static synchronized SyncOutcome syncPending(Context context) {
+    SharedPreferences prefs = context.getSharedPreferences("sync", 0);
+    String url = prefs.getString("url", "").trim().replaceAll("/+$", "");
+    int uploaded = 0;
+    int remaining = 0;
+    boolean retry = false;
+    String lastError = "";
+    try (Visits visits = new Visits(context)) {
+      java.util.List<String> ids = visits.pendingIds();
+      remaining = ids.size();
+      if (ids.isEmpty()) {
+        prefs.edit().putString("last_sync_error", "").apply();
+        return new SyncOutcome(0, 0, false, "");
+      }
+      if (url.isEmpty()) {
+        lastError = "Sync server URL is not configured.";
+        prefs.edit().putString("last_sync_error", lastError).apply();
+        android.util.Log.w("Fieldbook", "Sync skipped: " + lastError);
+        return new SyncOutcome(0, remaining, false, lastError);
+      }
+      android.util.Log.i("Fieldbook", "Sync starting: pending=" + remaining + " url=" + url);
+      for (String id : ids) {
+        if (Thread.currentThread().isInterrupted()) break;
+        String token = validIdToken(prefs, false);
+        if (token == null) {
+          boolean hasRefresh = !prefs.getString("refresh_token", "").isEmpty();
+          retry = hasRefresh;
+          lastError =
+              hasRefresh
+                  ? "Could not refresh Firebase ID token. Check internet connectivity."
+                  : "Session expired. Please sign in again.";
+          android.util.Log.w("Fieldbook", "Sync auth failed: " + lastError);
+          break;
+        }
+        JSONObject rec = visits.read(id);
+        if (rec == null) continue;
+        byte[] body = rec.toString().getBytes(StandardCharsets.UTF_8);
+        PutResult res = putVisit(url, id, token, body);
+        if (res.code == 401) {
+          token = validIdToken(prefs, true);
+          if (token == null) {
+            boolean hasRefresh = !prefs.getString("refresh_token", "").isEmpty();
+            retry = hasRefresh;
+            lastError = "Authentication failed (401). Sign in again.";
+            android.util.Log.w("Fieldbook", "Sync token refresh failed after 401");
+            break;
+          }
+          res = putVisit(url, id, token, body);
+        }
+        if (res.code >= 200 && res.code < 300) {
+          visits.acknowledged(id);
+          uploaded++;
+          remaining = Math.max(0, remaining - 1);
+          android.util.Log.i("Fieldbook", "Synced visit " + id + " (HTTP " + res.code + ")");
+        } else {
+          String snippet = res.body == null ? "" : res.body.trim();
+          if (snippet.length() > 160) snippet = snippet.substring(0, 160);
+          lastError =
+              "Upload failed for "
+                  + id.substring(0, Math.min(6, id.length()))
+                  + " (HTTP "
+                  + res.code
+                  + (snippet.isEmpty() ? "" : ": " + snippet)
+                  + ", size="
+                  + body.length
+                  + "B)";
+          android.util.Log.w("Fieldbook", "Sync error: " + lastError);
+          if (res.code == 400 || res.code == 409 || res.code == 413) {
+            // Permanent per-visit issue: continue trying remaining visits instead of blocking queue
+            continue;
+          }
+          retry = res.code != 403;
+          break;
+        }
+      }
+      remaining = visits.pendingCount();
+    } catch (Exception e) {
+      retry = true;
+      lastError = e.getClass().getSimpleName() + ": " + (e.getMessage() != null ? e.getMessage() : "network error");
+      android.util.Log.w("Fieldbook", "Sync exception: " + lastError, e);
+    }
+    prefs
+        .edit()
+        .putString("last_sync_error", lastError)
+        .putLong("last_sync_at", System.currentTimeMillis())
+        .apply();
+    android.util.Log.i(
+        "Fieldbook",
+        "Sync finished: uploaded=" + uploaded + " remaining=" + remaining + " retry=" + retry);
+    return new SyncOutcome(uploaded, remaining, retry, lastError);
   }
 
   public boolean onStartJob(JobParameters params) {
     worker =
         new Thread(
             () -> {
-              boolean retry = false;
-              try (Visits visits = new Visits(this)) {
-                SharedPreferences prefs = getSharedPreferences("sync", 0);
-                String url = prefs.getString("url", "");
-                String id;
-                while (!Thread.currentThread().isInterrupted() && (id = visits.pending()) != null) {
-                  String token = validIdToken(prefs, false);
-                  if (token == null) {
-                    retry = !prefs.getString("refresh_token", "").isEmpty();
-                    break;
-                  }
-                  byte[] body = visits.read(id).toString().getBytes(StandardCharsets.UTF_8);
-                  int code = putVisit(url, id, token, body);
-                  if (code == 401) {
-                    token = validIdToken(prefs, true);
-                    if (token == null) {
-                      retry = !prefs.getString("refresh_token", "").isEmpty();
-                      break;
-                    }
-                    code = putVisit(url, id, token, body);
-                  }
-                  if (code < 200 || code >= 300) {
-                    retry = code != 403 && code != 409 && code != 400;
-                    break;
-                  }
-                  visits.acknowledged(id);
-                }
-              } catch (Exception e) {
-                retry = true;
-              }
-              if (!Thread.currentThread().isInterrupted()) jobFinished(params, retry);
+              SyncOutcome out = syncPending(this);
+              if (!Thread.currentThread().isInterrupted()) jobFinished(params, out.retry);
             },
             "field-sync");
     worker.start();

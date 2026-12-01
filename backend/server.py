@@ -9,6 +9,7 @@ import math
 import mimetypes
 import os
 import sqlite3
+import ssl
 import threading
 import urllib.error
 import urllib.parse
@@ -56,6 +57,19 @@ FIRESTORE_VISIT_KEYS = (
 )
 
 _firebase_lock = threading.Lock()
+
+
+def _build_ssl_context():
+    """Use certifi CA bundle when available so urllib works on macOS python.org builds."""
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+_SSL_CONTEXT = _build_ssl_context()
 
 
 def _load_dotenv():
@@ -140,7 +154,7 @@ def forward_geolocate(payload):
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=10, context=_SSL_CONTEXT) as resp:
             data = json.loads(resp.read() or b"{}")
             return resp.status, data
     except urllib.error.HTTPError as err:
@@ -366,7 +380,7 @@ class FirestoreRestStore:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with urllib.request.urlopen(req, timeout=15, context=_SSL_CONTEXT) as resp:
                 raw = resp.read()
                 return resp.status, (json.loads(raw) if raw else {})
         except urllib.error.HTTPError as err:
@@ -375,7 +389,23 @@ class FirestoreRestStore:
                 parsed = json.loads(raw) if raw else {}
             except Exception:
                 parsed = {}
+            if err.code >= 400 and not (method == "GET" and err.code == 404):
+                msg = (
+                    parsed.get("error", {}).get("message")
+                    if isinstance(parsed.get("error"), dict)
+                    else str(parsed)[:200]
+                )
+                print(
+                    f"[Firestore] {method} {rel_path} -> HTTP {err.code}: {msg}",
+                    flush=True,
+                )
             return err.code, parsed
+        except urllib.error.URLError as err:
+            print(
+                f"[Firestore] {method} {rel_path} -> network/SSL error: {err.reason}",
+                flush=True,
+            )
+            return 503, {"error": f"Firestore connection error: {err.reason}"}
 
     def get_profile(self, uid):
         if uid == self.uid and self._profile_cache is not None:
@@ -753,6 +783,7 @@ def app(env, start):
     if method == "GET" and path in (
         "/",
         "/index.html",
+        "/i18n.js",
         "/field.js",
         "/maps-bundle.js",
         "/field.css",
@@ -888,6 +919,8 @@ def app(env, start):
             return response("413 Payload Too Large")
         v = json.loads(env["wsgi.input"].read(size))
         accepted = store.put(key, canonical(v), validate(v, key))
+        if not accepted:
+            print(f"[PUT /visits/{key}] rejected by store.put -> 409 Conflict", flush=True)
         return response("204 No Content" if accepted else "409 Conflict")
     except (
         ValueError,
@@ -896,8 +929,9 @@ def app(env, start):
         AttributeError,
         OverflowError,
         binascii.Error,
-    ):
-        return response("400 Bad Request")
+    ) as err:
+        print(f"[PUT /visits/{key}] 400 Bad Request: {err}", flush=True)
+        return response("400 Bad Request", canonical({"error": str(err)}))
 
 
 if __name__ == "__main__":
