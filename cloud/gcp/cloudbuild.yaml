@@ -13,10 +13,8 @@ steps:
       - '--image=${_IMAGE}'
       - '--region=${_REGION}'
       - '--service-account=${_SERVICE_ACCOUNT}'
-      - '--set-env-vars=FIELD_BUCKET=${_BUCKET}'
-      - '--set-secrets=FIELD_TOKEN=${_TOKEN_SECRET}:latest'
+      - '--set-env-vars=FIELD_BUCKET=${_BUCKET},FIREBASE_PROJECT_ID=${PROJECT_ID}'
       - '--allow-unauthenticated'
       - '--quiet'
 substitutions:
   _REGION: asia-south1
-  _TOKEN_SECRET: lantana-field-token

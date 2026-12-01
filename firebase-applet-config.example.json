@@ -1,0 +1,13 @@
+{
+  "apiKey": "YOUR_FIREBASE_WEB_API_KEY",
+  "appId": "1:YOUR_PROJECT_NUMBER:web:YOUR_WEB_APP_ID",
+  "authDomain": "YOUR_GCP_PROJECT_ID.firebaseapp.com",
+  "databaseURL": "https://YOUR_GCP_PROJECT_ID.firebaseio.com",
+  "firestoreDatabaseId": "aranyascan-db",
+  "locationId": "us-east1",
+  "messagingSenderId": "YOUR_PROJECT_NUMBER",
+  "projectId": "YOUR_GCP_PROJECT_ID",
+  "projectNumber": "YOUR_PROJECT_NUMBER",
+  "storageBucket": "YOUR_GCP_PROJECT_ID.firebasestorage.app",
+  "version": "2"
+}

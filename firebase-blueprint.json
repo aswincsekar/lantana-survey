@@ -1,0 +1,270 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "Researcher User Profile",
+      "description": "Private researcher identity, contact details, and role metadata stored on sign-in or sign-up.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document ID.",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Researcher full name.",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "description": "Researcher email address (optional for phone-only logins).",
+          "maxLength": 320
+        },
+        "phone": {
+          "type": "string",
+          "description": "Researcher E.164 mobile phone number (optional for Google logins).",
+          "maxLength": 24
+        },
+        "provider": {
+          "type": "string",
+          "description": "Primary authentication provider ('phone' or 'google').",
+          "maxLength": 20,
+          "pattern": "^(phone|google)$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Authorization role ('researcher' or 'admin').",
+          "maxLength": 20,
+          "pattern": "^(researcher|admin)$"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Server timestamp when the profile was first created."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "description": "Server timestamp of most recent sign-in."
+        }
+      },
+      "required": ["uid", "name", "provider", "role", "createdAt", "lastLoginAt"]
+    },
+    "Patch": {
+      "title": "Lantana Patch Summary",
+      "description": "Aggregated tracking state for a monitored Lantana patch across baseline, clearance, and regrowth visits.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Patch UUID matching the document ID.",
+          "maxLength": 64
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the researcher who recorded this patch.",
+          "maxLength": 128
+        },
+        "latestPhase": {
+          "type": "string",
+          "description": "Most recent management stage ('Baseline', 'After clearance', 'Regrowth').",
+          "maxLength": 32
+        },
+        "latestIdentity": {
+          "type": "string",
+          "description": "Most recent species classification status.",
+          "maxLength": 32
+        },
+        "latestCover": {
+          "type": "number",
+          "description": "Most recent visible Lantana cover percentage (0-100)."
+        },
+        "latestHeight": {
+          "type": "number",
+          "description": "Most recent estimated canopy height in meters (0-100)."
+        },
+        "lat": {
+          "type": "number",
+          "description": "Patch latitude in decimal degrees (-90 to 90)."
+        },
+        "lon": {
+          "type": "number",
+          "description": "Patch longitude in decimal degrees (-180 to 180)."
+        },
+        "visitCount": {
+          "type": "integer",
+          "description": "Total number of recorded visits for this patch."
+        },
+        "firstObservedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds of the earliest visit to this patch."
+        },
+        "updatedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds of the latest visit to this patch."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "latestPhase",
+        "latestIdentity",
+        "visitCount",
+        "firstObservedAt",
+        "updatedAt"
+      ]
+    },
+    "Visit": {
+      "title": "Field Survey Visit",
+      "description": "Immutable scientific observation metadata for a single field sweep or imported plant photo.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Visit UUID matching the document ID.",
+          "maxLength": 64
+        },
+        "patch": {
+          "type": "string",
+          "description": "Associated Lantana patch UUID.",
+          "maxLength": 64
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the researcher who uploaded the visit.",
+          "maxLength": 128
+        },
+        "researcherName": {
+          "type": "string",
+          "description": "Optional display name of the researcher at upload time.",
+          "maxLength": 120
+        },
+        "at": {
+          "type": "integer",
+          "description": "Capture timestamp in epoch milliseconds."
+        },
+        "phase": {
+          "type": "string",
+          "description": "Survey stage ('Baseline', 'After clearance', 'Regrowth').",
+          "maxLength": 32
+        },
+        "source": {
+          "type": "string",
+          "description": "Capture source ('Camera sweep' or 'Imported image').",
+          "maxLength": 32
+        },
+        "identity": {
+          "type": "string",
+          "description": "Model classification outcome ('likely_lantana', 'closeup_match', 'unidentified').",
+          "maxLength": 32
+        },
+        "identificationReason": {
+          "type": "string",
+          "description": "Diagnostic reason when unidentified ('blur', 'inconsistent', 'no_match').",
+          "maxLength": 32
+        },
+        "frames": {
+          "type": "integer",
+          "description": "Number of analysed camera frames."
+        },
+        "review": {
+          "type": "boolean",
+          "description": "Whether measurement quality requires manual review."
+        },
+        "model": {
+          "type": "string",
+          "description": "Bundled ONNX segmentation model fingerprint.",
+          "maxLength": 128
+        },
+        "cover": {
+          "type": "number",
+          "description": "Predicted visible Lantana cover percentage (0-100)."
+        },
+        "height": {
+          "type": "number",
+          "description": "Estimated upper canopy height in meters (0-100)."
+        },
+        "lat": {
+          "type": "number",
+          "description": "GPS latitude (-90 to 90)."
+        },
+        "lon": {
+          "type": "number",
+          "description": "GPS longitude (-180 to 180)."
+        },
+        "accuracy": {
+          "type": "number",
+          "description": "GPS horizontal accuracy radius in meters."
+        },
+        "heading": {
+          "type": "number",
+          "description": "Compass magnetic bearing in degrees (0-360)."
+        },
+        "hasCloseup": {
+          "type": "boolean",
+          "description": "Whether a secondary close-up frame is stored in visit_media."
+        }
+      },
+      "required": [
+        "id",
+        "patch",
+        "ownerId",
+        "at",
+        "phase",
+        "source",
+        "frames",
+        "review",
+        "model"
+      ]
+    },
+    "VisitMedia": {
+      "title": "Visit Photo & Segmentation Mask",
+      "description": "Immutable base64-encoded overview JPEG, PNG segmentation mask, and optional close-up photo for a visit.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Visit UUID matching /visits/{visitId}.",
+          "maxLength": 64
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the researcher who uploaded the visit.",
+          "maxLength": 128
+        },
+        "photo": {
+          "type": "string",
+          "description": "Base64-encoded JPEG overview frame.",
+          "maxLength": 750000
+        },
+        "mask": {
+          "type": "string",
+          "description": "Base64-encoded PNG segmentation mask.",
+          "maxLength": 200000
+        },
+        "closeup": {
+          "type": "string",
+          "description": "Optional base64-encoded JPEG close-up frame.",
+          "maxLength": 400000
+        }
+      },
+      "required": ["id", "ownerId", "photo", "mask"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Private per-user profile document containing researcher PII (name, email, phone) and role."
+    },
+    "/patches/{patchId}": {
+      "schema": "Patch",
+      "description": "Aggregated metadata for each surveyed Lantana patch scoped to ownerId (or admin)."
+    },
+    "/visits/{visitId}": {
+      "schema": "Visit",
+      "description": "Immutable field survey visit metadata scoped to ownerId (or admin)."
+    },
+    "/visit_media/{visitId}": {
+      "schema": "VisitMedia",
+      "description": "Immutable base64 imagery and segmentation masks fetched on visit detail view."
+    }
+  }
+}

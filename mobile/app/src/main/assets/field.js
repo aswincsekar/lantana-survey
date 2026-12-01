@@ -1,13 +1,92 @@
 "use strict";
 const $ = (id) => document.getElementById(id),
   main = $("main"),
+  topbar = $("topbar"),
+  headerBadge = $("header-badge"),
   phone = typeof Field !== "undefined";
+
 let records = [],
   current = "",
   currentPage = "",
   timer,
   receiveDepth,
-  access = "";
+  firebaseAuth = null,
+  firebaseConfig = null,
+  firebaseOps = null,
+  firebaseDb = null,
+  firebaseFs = null,
+  firestoreVisits = null,
+  firestorePatches = [],
+  unsubVisits = null,
+  unsubPatches = null,
+  authUser = null,
+  userProfile = { name: "", email: "", phone: "" },
+  authReady = phone,
+  authAlert = "",
+  authTab = "login",
+  signupName = "",
+  signupEmail = "",
+  countryCode = "+91",
+  phoneInputVal = "",
+  otpConfirmation = null,
+  otpSentTo = "",
+  otpSending = false,
+  resendSeconds = 0,
+  resendInterval = null,
+  recaptchaVerifier = null,
+  androidAutoTriggered = false,
+  authFlowInFlight = false,
+  needsProfileCompletion = false,
+  pendingAuthProvider = "",
+  profileFormName = "",
+  profileFormEmail = "",
+  profileFormError = "",
+  editingProfile = false,
+  profileSaving = false,
+  confirmDeleteAccount = false,
+  deletingAccount = false;
+
+const initialParams = !phone ? new URLSearchParams(location.search) : null;
+const androidAuthState =
+  initialParams && initialParams.get("android_auth") === "1"
+    ? initialParams.get("state") || ""
+    : "";
+const androidInitialMode = initialParams ? initialParams.get("mode") || "" : "";
+const androidInitialPhone = initialParams ? initialParams.get("phone") || "" : "";
+const androidInitialName = initialParams ? initialParams.get("name") || "" : "";
+const androidInitialEmail = initialParams ? initialParams.get("email") || "" : "";
+const androidInitialTab = initialParams ? initialParams.get("tab") || "" : "";
+const androidForceSignOut = initialParams
+  ? initialParams.get("force_signout") === "1"
+  : false;
+
+if (androidInitialTab === "signup" || androidInitialName || androidInitialEmail) {
+  authTab = "signup";
+}
+if (androidInitialName) signupName = androidInitialName;
+if (androidInitialEmail) signupEmail = androidInitialEmail;
+
+if (androidInitialPhone) {
+  const matched = ["+91", "+1", "+44", "+61", "+65", "+971"].find((c) =>
+    androidInitialPhone.startsWith(c),
+  );
+  if (matched) {
+    countryCode = matched;
+    phoneInputVal = androidInitialPhone.slice(matched.length);
+  } else {
+    countryCode = "custom";
+    phoneInputVal = androidInitialPhone;
+  }
+}
+
+window.addEventListener(
+  "scroll",
+  () => {
+    if (topbar) topbar.classList.toggle("scrolled", window.scrollY > 4);
+  },
+  { passive: true },
+);
+
 function el(tag, text, cls) {
   const n = document.createElement(tag);
   if (text !== undefined) n.textContent = text;
@@ -16,39 +95,341 @@ function el(tag, text, cls) {
 }
 function button(parent, label, action, cls) {
   const b = el("button", label, cls);
+  b.type = "button";
   b.onclick = action;
   parent.append(b);
   return b;
+}
+function svgIcon(pathD, viewBox) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", viewBox || "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", pathD);
+  svg.append(p);
+  return svg;
+}
+function m3OutlinedField(labelText, controls, id, supportingLeft, supportingRight) {
+  const wrap = el("div", undefined, "m3-field-wrap");
+  const box = el("div", undefined, "m3-outlined-box");
+  const lbl = el("label", labelText);
+  if (id) {
+    const target = Array.isArray(controls) ? controls[controls.length - 1] : controls;
+    target.id = id;
+    lbl.setAttribute("for", id);
+  }
+  box.append(lbl);
+  if (Array.isArray(controls)) {
+    controls.forEach((c) => box.append(c));
+  } else {
+    box.append(controls);
+  }
+  wrap.append(box);
+  if (supportingLeft || supportingRight) {
+    const row = el("div", undefined, "m3-supporting-row");
+    row.append(el("span", supportingLeft || ""));
+    if (supportingRight) row.append(supportingRight);
+    wrap.append(row);
+  }
+  return wrap;
 }
 function notice(text) {
   clearTimeout(timer);
   $("notice").textContent = text;
   timer = setTimeout(() => ($("notice").textContent = ""), 4500);
 }
+
+function phoneSyncStatus() {
+  if (!phone)
+    return {
+      signedIn: false,
+      url: "",
+      name: "",
+      email: "",
+      phone: "",
+      provider: "",
+      identity: "",
+    };
+  try {
+    if (typeof Field.syncStatus === "function")
+      return JSON.parse(Field.syncStatus());
+  } catch (_) {}
+  return {
+    signedIn: false,
+    url: "http://localhost:8081",
+    name: "",
+    email: "",
+    phone: "",
+    provider: "",
+    identity: "",
+  };
+}
+
+function isLoggedIn() {
+  return phone ? phoneSyncStatus().signedIn : Boolean(authUser);
+}
+
+function currentIdentityLabel() {
+  if (phone) {
+    const s = phoneSyncStatus();
+    return s.name || s.identity || s.email || s.phone || "Signed in";
+  }
+  if (!authUser) return "";
+  return (
+    userProfile.name ||
+    authUser.displayName ||
+    userProfile.email ||
+    authUser.email ||
+    userProfile.phone ||
+    authUser.phoneNumber ||
+    "Signed in"
+  );
+}
+
+function sectionTitleFor(name) {
+  if (name === "map") return "Patch map";
+  if (name === "settings") return "Account";
+  if (name === "detail") return "Observation";
+  if (name === "example") return "Diagnostics";
+  return "Journal";
+}
+
+function updateChrome() {
+  const authed = isLoggedIn() && !androidAuthState && !needsProfileCompletion;
+  topbar.hidden = !authed;
+  $("nav").hidden = !authed;
+  main.classList.toggle("auth-layout", !authed);
+  if (authed && headerBadge) {
+    const lbl = currentIdentityLabel();
+    headerBadge.replaceChildren(
+      el("span", initialsFor(lbl), "m3-account-dot"),
+      el("span", lbl),
+    );
+    headerBadge.onclick = settings;
+  }
+}
+
 function page(name) {
+  if (currentPage === "map" && name !== "map") {
+    cleanupPatchMap();
+  }
+  if (name !== "settings") {
+    editingProfile = false;
+    profileSaving = false;
+    confirmDeleteAccount = false;
+    deletingAccount = false;
+    if (name !== "auth") profileFormError = "";
+  }
   currentPage = name;
   receiveDepth = null;
   main.replaceChildren();
-  $("nav").hidden = false;
+  updateChrome();
   for (const id of ["journal", "map", "settings"])
     $(id).setAttribute("aria-current", String(id === name));
   window.scrollTo(0, 0);
 }
-async function api(path) {
-  const r = await fetch(path, {
-    headers: { Authorization: "Bearer " + access },
+
+function refreshAuthUi() {
+  editingProfile = false;
+  profileSaving = false;
+  confirmDeleteAccount = false;
+  deletingAccount = false;
+  profileFormError = "";
+  updateChrome();
+  if (isLoggedIn()) home();
+  else authScreen();
+}
+
+function onNativeAuthComplete() {
+  otpConfirmation = null;
+  otpSentTo = "";
+  otpSending = false;
+  authAlert = "";
+  needsProfileCompletion = false;
+  home();
+}
+
+function onNativeProfileUpdated() {
+  editingProfile = false;
+  profileSaving = false;
+  profileFormError = "";
+  updateChrome();
+  settings();
+}
+
+function onNativeProfileError(msg) {
+  profileSaving = false;
+  profileFormError = msg || "Could not update profile.";
+  settings();
+}
+
+function onNativeAccountDeleted() {
+  records = [];
+  refreshAuthUi();
+}
+
+async function api(path, method, payload) {
+  if (!authUser) {
+    authScreen();
+    throw Error("Sign in to access AranyaScan.");
+  }
+  const token = await authUser.getIdToken();
+  const opts = {
+    method: method || "GET",
+    headers: { Authorization: "Bearer " + token },
     cache: "no-store",
-  });
+  };
+  if (payload !== undefined) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(payload);
+  }
+  const r = await fetch(path, opts);
+  if (r.status === 401 || r.status === 403) {
+    throw Error(
+      r.status === 403
+        ? "This account is not on the allowed researcher list."
+        : "Session expired. Please sign in again.",
+    );
+  }
   if (!r.ok) throw Error("Could not read dashboard (" + r.status + ").");
   return r.json();
 }
-async function list() {
-  return phone ? JSON.parse(Field.visits()) : api("/visits");
+function formatFirestoreError(error, operationType, path) {
+  const u = firebaseAuth && firebaseAuth.currentUser;
+  return {
+    error: error instanceof Error ? error.message : String(error),
+    operationType,
+    path,
+    authInfo: {
+      userId: u ? u.uid : null,
+      email: u ? u.email : null,
+      emailVerified: u ? u.emailVerified : null,
+      isAnonymous: u ? u.isAnonymous : null,
+      tenantId: u ? u.tenantId : null,
+      providerInfo: u && u.providerData
+        ? u.providerData.map((p) => ({
+            providerId: p.providerId,
+            email: p.email,
+          }))
+        : [],
+    },
+  };
 }
+
+function handleFirestoreError(error, operationType, path) {
+  const errInfo = formatFirestoreError(error, operationType, path);
+  console.error("Firestore Error: ", JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+function stopFirestoreListeners() {
+  if (unsubVisits) {
+    unsubVisits();
+    unsubVisits = null;
+  }
+  if (unsubPatches) {
+    unsubPatches();
+    unsubPatches = null;
+  }
+  firestoreVisits = null;
+  firestorePatches = [];
+}
+
+function startFirestoreListeners(user) {
+  stopFirestoreListeners();
+  if (!user || !firebaseDb || !firebaseFs || androidAuthState) return;
+  const isAdmin = Boolean(userProfile && userProfile.role === "admin");
+  const visitsRef = firebaseFs.collection(firebaseDb, "visits");
+  const patchesRef = firebaseFs.collection(firebaseDb, "patches");
+  const visitsQuery = isAdmin
+    ? visitsRef
+    : firebaseFs.query(visitsRef, firebaseFs.where("ownerId", "==", user.uid));
+  const patchesQuery = isAdmin
+    ? patchesRef
+    : firebaseFs.query(patchesRef, firebaseFs.where("ownerId", "==", user.uid));
+
+  unsubVisits = firebaseFs.onSnapshot(
+    visitsQuery,
+    (snap) => {
+      firestoreVisits = snap.docs
+        .map((d) => d.data())
+        .sort((a, b) => (b.at || 0) - (a.at || 0));
+      if (currentPage === "journal") home();
+      else if (currentPage === "map") map();
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, "list", "visits");
+      } catch (_) {}
+    },
+  );
+
+  unsubPatches = firebaseFs.onSnapshot(
+    patchesQuery,
+    (snap) => {
+      firestorePatches = snap.docs.map((d) => d.data());
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, "list", "patches");
+      } catch (_) {}
+    },
+  );
+}
+
+async function list() {
+  if (phone) return JSON.parse(Field.visits());
+  if (firestoreVisits !== null) return firestoreVisits;
+  if (firebaseDb && firebaseFs && authUser) {
+    const isAdmin = Boolean(userProfile && userProfile.role === "admin");
+    const visitsRef = firebaseFs.collection(firebaseDb, "visits");
+    const q = isAdmin
+      ? visitsRef
+      : firebaseFs.query(
+          visitsRef,
+          firebaseFs.where("ownerId", "==", authUser.uid),
+        );
+    try {
+      const snap = await firebaseFs.getDocs(q);
+      return snap.docs
+        .map((d) => d.data())
+        .sort((a, b) => (b.at || 0) - (a.at || 0));
+    } catch (err) {
+      handleFirestoreError(err, "list", "visits");
+    }
+  }
+  return api("/visits");
+}
+
 async function read(id) {
-  return phone
-    ? JSON.parse(Field.visit(id))
-    : api("/visits/" + encodeURIComponent(id));
+  if (phone) return JSON.parse(Field.visit(id));
+  if (firebaseDb && firebaseFs && authUser) {
+    const visitPath = "visits/" + id;
+    try {
+      const vSnap = await firebaseFs.getDoc(
+        firebaseFs.doc(firebaseDb, "visits", id),
+      );
+      if (vSnap.exists()) {
+        const record = { ...vSnap.data() };
+        try {
+          const mSnap = await firebaseFs.getDoc(
+            firebaseFs.doc(firebaseDb, "visit_media", id),
+          );
+          if (mSnap.exists()) {
+            const media = mSnap.data();
+            record.photo = media.photo || "";
+            record.mask = media.mask || "";
+            if (media.closeup) record.closeup = media.closeup;
+          }
+        } catch (_) {}
+        return record;
+      }
+    } catch (err) {
+      handleFirestoreError(err, "get", visitPath);
+    }
+  }
+  return api("/visits/" + encodeURIComponent(id));
 }
 function time(v) {
   return new Date(v.at).toLocaleString(undefined, {
@@ -65,57 +446,1222 @@ function patchName(v) {
 function identityLabel(v) {
   if (v.identity === "likely_lantana") return "Likely Lantana";
   if (v.identity === "closeup_match") return "Possible Lantana";
-  if (v.identity === "unidentified") return "Lantana unconfirmed";
-  return "Species unchecked";
+  if (v.identity === "unidentified") return "Unconfirmed";
+  return "Legacy record";
 }
-function row(v) {
-  const b = button(main, "", () => detail(v.id), "row"),
-    s = el("span");
-  s.append(el("b", patchName(v) + " · " + v.phase), el("small", time(v)));
+function identityChipClass(v) {
+  if (v.identity === "likely_lantana") return "m3-status-chip chip-confirmed";
+  if (v.identity === "closeup_match") return "m3-status-chip chip-possible";
+  return "m3-status-chip chip-neutral";
+}
+
+function row(v, container) {
+  const b = button(container || main, "", () => detail(v.id), "row");
+  const info = el("span", undefined, "row-main");
+  const titleRow = el("span", undefined, "row-title");
+  titleRow.append(
+    el("span", patchName(v)),
+    el("span", "· " + v.phase, "row-phase"),
+  );
+  info.append(titleRow, el("small", time(v)));
   const metric = el("span", undefined, "metric");
-  if (v.photoCheck || v.cover == null) {
-    metric.textContent = identityLabel(v.photoCheck || v);
-  } else {
-    if (!v.identity) metric.append(el("small", "Legacy"), " ");
+  const check = v.photoCheck || v;
+  if (!v.photoCheck && v.cover != null) {
     metric.append(el("span", Math.round(v.cover) + "%", "cover-value"));
   }
-  b.append(s, metric);
+  metric.append(el("span", identityLabel(check), identityChipClass(check)));
+  b.append(info, metric);
 }
+
+/* ==========================================================================
+   M3 AUTH SCREEN (GOOGLE + MOBILE OTP)
+   ========================================================================== */
+
+function normalizeE164(prefix, rawDigits) {
+  const cleaned = rawDigits.replace(/[\s\-()]/g, "");
+  if (cleaned.startsWith("+")) return cleaned;
+  if (prefix === "custom") return "+" + cleaned.replace(/^\+/, "");
+  return prefix + cleaned.replace(/^0+/, "");
+}
+
+function clearRecaptcha() {
+  if (recaptchaVerifier) {
+    try {
+      recaptchaVerifier.clear();
+    } catch (_) {}
+    recaptchaVerifier = null;
+  }
+  const host = document.getElementById("recaptcha-host");
+  if (host) {
+    host.replaceChildren();
+    const slot = el("div");
+    slot.id = "recaptcha-slot";
+    host.append(slot);
+  }
+}
+
+function startResendTimer() {
+  clearInterval(resendInterval);
+  resendSeconds = 30;
+  resendInterval = setInterval(() => {
+    resendSeconds = Math.max(0, resendSeconds - 1);
+    const btn = document.getElementById("resend-otp-btn");
+    if (btn) {
+      btn.disabled = resendSeconds > 0;
+      btn.textContent =
+        resendSeconds > 0 ? "Resend in " + resendSeconds + "s" : "Resend OTP";
+    }
+    if (resendSeconds === 0) clearInterval(resendInterval);
+  }, 1000);
+}
+
+async function syncFirestoreUserDoc(user, nameHint, emailHint, explicitEmail) {
+  if (!firebaseDb || !firebaseFs || !user) return null;
+  const path = "users/" + user.uid;
+  const userRef = firebaseFs.doc(firebaseDb, "users", user.uid);
+  let existing = null;
+  try {
+    const snap = await firebaseFs.getDocFromServer(userRef);
+    if (snap.exists()) existing = snap.data();
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("the client is offline")) {
+      console.error("Please check your Firebase configuration.");
+    } else if (
+      err instanceof Error &&
+      err.message.includes("Missing or insufficient permissions")
+    ) {
+      handleFirestoreError(err, "get", path);
+    }
+  }
+  const resolvedName = (
+    nameHint ||
+    (existing && existing.name) ||
+    user.displayName ||
+    ""
+  )
+    .trim()
+    .slice(0, 120);
+  const rawEmail = (
+    explicitEmail
+      ? emailHint || user.email || ""
+      : emailHint || user.email || (existing && existing.email) || ""
+  )
+    .trim()
+    .slice(0, 320);
+  const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+  const resolvedEmail = emailRegex.test(rawEmail) ? rawEmail : "";
+  const resolvedPhone = (
+    user.phoneNumber ||
+    (existing && existing.phone) ||
+    ""
+  ).slice(0, 24);
+  const resolvedRole = existing && existing.role ? existing.role : "researcher";
+  const docData = {
+    uid: user.uid,
+    name: resolvedName,
+    email: resolvedEmail,
+    phone: resolvedPhone,
+    provider: user.phoneNumber && !user.email ? "phone" : "google",
+    role: resolvedRole,
+    createdAt:
+      existing && existing.createdAt
+        ? existing.createdAt
+        : firebaseFs.serverTimestamp(),
+    lastLoginAt: firebaseFs.serverTimestamp(),
+  };
+  try {
+    await firebaseFs.setDoc(userRef, docData);
+    return {
+      uid: user.uid,
+      name: resolvedName,
+      email: resolvedEmail,
+      phone: resolvedPhone,
+      role: resolvedRole,
+      existed: Boolean(existing),
+    };
+  } catch (err) {
+    handleFirestoreError(err, existing ? "update" : "create", path);
+  }
+}
+
+async function syncUserProfile(user, opts) {
+  const options = opts || {};
+  const explicitEmail = Boolean(options.explicitEmail);
+  const pendingName =
+    options.name !== undefined
+      ? options.name.trim()
+      : signupName.trim() || user.displayName || "";
+  const pendingEmail =
+    options.email !== undefined
+      ? options.email.trim()
+      : signupEmail.trim() || user.email || "";
+  if (
+    pendingName &&
+    pendingName !== (user.displayName || "") &&
+    firebaseOps &&
+    typeof firebaseOps.updateProfile === "function"
+  ) {
+    try {
+      await firebaseOps.updateProfile(user, { displayName: pendingName });
+    } catch (_) {}
+  }
+  let existed = false;
+  let fsProf = null;
+  try {
+    fsProf = await syncFirestoreUserDoc(
+      user,
+      pendingName,
+      pendingEmail,
+      explicitEmail,
+    );
+    if (fsProf) {
+      existed = Boolean(fsProf.existed);
+      userProfile = {
+        uid: fsProf.uid,
+        name: fsProf.name,
+        email: fsProf.email,
+        phone: fsProf.phone,
+        role: fsProf.role || "researcher",
+      };
+    }
+  } catch (_) {}
+  if (pendingName || pendingEmail || explicitEmail) {
+    try {
+      const apiProf = await api("/profile", "POST", {
+        name: pendingName,
+        email: pendingEmail,
+      });
+      userProfile = {
+        ...userProfile,
+        ...apiProf,
+        name: apiProf.name || userProfile.name || "",
+        email: explicitEmail
+          ? apiProf.email || ""
+          : apiProf.email || userProfile.email || "",
+        role: apiProf.role || userProfile.role || "researcher",
+      };
+      return { ...userProfile, existed };
+    } catch (_) {}
+  }
+  try {
+    const me = await api("/me");
+    userProfile = {
+      uid: me.uid || user.uid,
+      name: me.name || userProfile.name || user.displayName || "",
+      email: me.email || userProfile.email || user.email || "",
+      phone: me.phone || userProfile.phone || user.phoneNumber || "",
+      role: me.role || userProfile.role || "researcher",
+    };
+  } catch (_) {}
+  return { ...userProfile, existed };
+}
+
+function validateProfileFields(rawName, rawEmail) {
+  const cleanName = (rawName || "").trim();
+  const cleanEmail = (rawEmail || "").trim();
+  if (cleanName.length < 2 || cleanName.length > 120) {
+    return { error: "Enter your full name (at least 2 characters)." };
+  }
+  if (
+    cleanEmail &&
+    (cleanEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail))
+  ) {
+    return { error: "Enter a valid email address or leave it blank." };
+  }
+  return { name: cleanName, email: cleanEmail, error: "" };
+}
+
+async function saveProfileChanges(rawName, rawEmail, fromOnboarding) {
+  const check = validateProfileFields(rawName, rawEmail);
+  if (check.error) {
+    profileFormError = check.error;
+    if (fromOnboarding) authScreen();
+    else settings();
+    return;
+  }
+  profileFormError = "";
+  profileSaving = true;
+  if (phone && !fromOnboarding) {
+    settings();
+    Field.updateProfile(check.name, check.email);
+    return;
+  }
+  if (!authUser) {
+    profileSaving = false;
+    authScreen();
+    return;
+  }
+  if (fromOnboarding) authScreen();
+  else settings();
+  try {
+    await syncUserProfile(authUser, {
+      name: check.name,
+      email: check.email,
+      explicitEmail: true,
+    });
+    profileSaving = false;
+    editingProfile = false;
+    profileFormName = "";
+    profileFormEmail = "";
+    if (fromOnboarding) {
+      needsProfileCompletion = false;
+      signupName = "";
+      signupEmail = "";
+      if (androidAuthState) {
+        const deepLink = await buildAndroidDeepLink(
+          authUser,
+          pendingAuthProvider,
+        );
+        location.href = deepLink;
+        authScreen(deepLink);
+        return;
+      }
+      startFirestoreListeners(authUser);
+      notice("Welcome to AranyaScan, " + check.name + "!");
+      home();
+    } else {
+      updateChrome();
+      notice("Profile updated.");
+      settings();
+    }
+  } catch (err) {
+    profileSaving = false;
+    profileFormError =
+      err && err.message ? err.message : "Could not save profile changes.";
+    if (fromOnboarding) authScreen();
+    else settings();
+  }
+}
+
+async function deleteWebAccount() {
+  if (!authUser || !firebaseOps) return;
+  deletingAccount = true;
+  settings();
+  try {
+    const lastSignInMs =
+      authUser.metadata && authUser.metadata.lastSignInTime
+        ? Date.parse(authUser.metadata.lastSignInTime)
+        : 0;
+    const isGoogleUser =
+      Array.isArray(authUser.providerData) &&
+      authUser.providerData.some((p) => p && p.providerId === "google.com");
+    const sessionStale =
+      lastSignInMs > 0 && Date.now() - lastSignInMs > 4.5 * 60 * 1000;
+    if (sessionStale) {
+      if (isGoogleUser && typeof firebaseOps.reauthenticateWithPopup === "function") {
+        const provider = new firebaseOps.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
+        await firebaseOps.reauthenticateWithPopup(authUser, provider);
+      } else {
+        deletingAccount = false;
+        confirmDeleteAccount = false;
+        notice(
+          "For your security, please sign out and sign back in, then tap Delete account again.",
+        );
+        settings();
+        return;
+      }
+    }
+    const uid = authUser.uid;
+    stopFirestoreListeners();
+    if (firebaseDb && firebaseFs) {
+      try {
+        await firebaseFs.deleteDoc(firebaseFs.doc(firebaseDb, "users", uid));
+      } catch (_) {}
+    }
+    let authDeletedOnServer = false;
+    try {
+      const res = await api("/account", "DELETE");
+      authDeletedOnServer = Boolean(res && res.authDeleted);
+    } catch (_) {}
+    if (authDeletedOnServer) {
+      try {
+        await firebaseOps.signOut(firebaseAuth);
+      } catch (_) {}
+    } else {
+      await firebaseOps.deleteUser(authUser);
+    }
+    authUser = null;
+    userProfile = { name: "", email: "", phone: "" };
+    records = [];
+    authAlert = "";
+    editingProfile = false;
+    confirmDeleteAccount = false;
+    deletingAccount = false;
+    needsProfileCompletion = false;
+    notice("Account permanently deleted.");
+    authScreen();
+  } catch (err) {
+    deletingAccount = false;
+    const code = err && err.code ? err.code : "";
+    if (code === "auth/requires-recent-login") {
+      confirmDeleteAccount = false;
+      notice(
+        "For your security, please sign out and sign back in, then tap Delete account again.",
+      );
+    } else if (
+      code === "auth/popup-closed-by-user" ||
+      code === "auth/cancelled-popup-request"
+    ) {
+      notice("Re-authentication cancelled. Your account was not deleted.");
+    } else {
+      notice(
+        err && err.message
+          ? err.message
+          : "Could not delete account. Please try again.",
+      );
+    }
+    settings();
+  }
+}
+
+async function buildAndroidDeepLink(user, providerName) {
+  const me = await syncUserProfile(user);
+  const idToken = await user.getIdToken(true);
+  const params = new URLSearchParams({
+    state: androidAuthState,
+    id_token: idToken,
+    refresh_token: user.refreshToken || "",
+    api_key: (firebaseConfig && firebaseConfig.apiKey) || "",
+    name: me.name || signupName.trim() || user.displayName || "",
+    email: me.email || signupEmail.trim() || user.email || "",
+    phone: me.phone || user.phoneNumber || "",
+    provider:
+      providerName || (user.phoneNumber && !user.email ? "phone" : "google"),
+  });
+  return "org.atree.survey://auth#" + params.toString();
+}
+
+async function completeSignInSuccess(user, providerName) {
+  authUser = user;
+  pendingAuthProvider =
+    providerName || (user.phoneNumber && !user.email ? "phone" : "google");
+  otpConfirmation = null;
+  otpSentTo = "";
+  otpSending = false;
+  const prof = await syncUserProfile(user);
+  if (authTab === "signup" && prof && prof.existed) {
+    notice("Welcome back — signed into your existing AranyaScan account.");
+  }
+  if (!prof || !prof.name || !prof.name.trim()) {
+    needsProfileCompletion = true;
+    profileFormName = "";
+    profileFormEmail = (prof && prof.email) || user.email || "";
+    profileFormError = "";
+    authScreen();
+    return;
+  }
+  needsProfileCompletion = false;
+  if (androidAuthState) {
+    const deepLink = await buildAndroidDeepLink(user, pendingAuthProvider);
+    location.href = deepLink;
+    authScreen(deepLink);
+    return;
+  }
+  signupName = "";
+  signupEmail = "";
+  startFirestoreListeners(user);
+  home();
+}
+
+async function sendPhoneOtp(e164, submitBtn) {
+  if (!/^\+[1-9]\d{7,14}$/.test(e164)) {
+    authAlert = "Enter a valid mobile number with country code (e.g. +91 98765 43210).";
+    authScreen();
+    return;
+  }
+  if (!firebaseAuth || !firebaseOps) {
+    notice("Authentication is still loading. Try again in a moment.");
+    return;
+  }
+  authAlert = "";
+  otpSending = true;
+  const activeBtn = submitBtn || document.querySelector(".auth-submit");
+  if (activeBtn) {
+    activeBtn.disabled = true;
+    activeBtn.textContent = "Sending OTP…";
+  }
+  try {
+    clearRecaptcha();
+    const slot = document.getElementById("recaptcha-slot");
+    recaptchaVerifier = new firebaseOps.RecaptchaVerifier(
+      firebaseAuth,
+      slot || "recaptcha-host",
+      { size: "invisible" },
+    );
+    otpConfirmation = await firebaseOps.signInWithPhoneNumber(
+      firebaseAuth,
+      e164,
+      recaptchaVerifier,
+    );
+    otpSending = false;
+    otpSentTo = e164;
+    startResendTimer();
+    authScreen();
+  } catch (err) {
+    otpSending = false;
+    clearRecaptcha();
+    const code = err && err.code ? err.code : "";
+    if (code === "auth/invalid-phone-number") {
+      authAlert = "Invalid mobile number format. Check country code and digits.";
+    } else if (code === "auth/too-many-requests") {
+      authAlert = "Too many OTP attempts. Wait a few minutes or use the test number.";
+    } else if (code === "auth/billing-not-enabled") {
+      authAlert =
+        "Carrier SMS requires Cloud Billing on Firebase, or test immediately with +91 99999 99999 (OTP: 123456).";
+    } else {
+      authAlert = err && err.message ? err.message : "Could not send SMS verification code.";
+    }
+    authScreen();
+  }
+}
+
+async function verifyPhoneOtp(code, verifyBtn) {
+  const clean = (code || "").replace(/\D/g, "");
+  if (clean.length !== 6) {
+    authAlert = "Enter the 6-digit verification code.";
+    authScreen();
+    return;
+  }
+  if (!otpConfirmation) {
+    authAlert = "Session expired. Request a new OTP.";
+    otpSentTo = "";
+    authScreen();
+    return;
+  }
+  authAlert = "";
+  if (verifyBtn) {
+    verifyBtn.disabled = true;
+    verifyBtn.textContent = "Verifying…";
+  }
+  authFlowInFlight = true;
+  try {
+    const cred = await otpConfirmation.confirm(clean);
+    await completeSignInSuccess(cred.user, "phone");
+  } catch (err) {
+    const errCode = err && err.code ? err.code : "";
+    authAlert =
+      errCode === "auth/invalid-verification-code"
+        ? "Incorrect OTP code. Please check and try again."
+        : err && err.message
+          ? err.message
+          : "OTP verification failed.";
+    authScreen();
+  } finally {
+    authFlowInFlight = false;
+  }
+}
+
+async function signInGoogle() {
+  if (!firebaseAuth || !firebaseOps) {
+    notice("Authentication is still loading. Try again in a moment.");
+    return;
+  }
+  authAlert = "";
+  authFlowInFlight = true;
+  try {
+    const provider = new firebaseOps.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    const cred = await firebaseOps.signInWithPopup(firebaseAuth, provider);
+    await completeSignInSuccess(cred.user, "google");
+  } catch (err) {
+    const code = err && err.code ? err.code : "";
+    if (
+      code === "auth/popup-blocked" ||
+      code === "auth/popup-closed-by-user" ||
+      code === "auth/cancelled-popup-request" ||
+      code === "auth/unauthorized-domain"
+    ) {
+      authAlert =
+        code === "auth/unauthorized-domain"
+          ? "This domain is not authorized in Firebase Auth yet. Open on localhost or an authorized Cloud Run URL."
+          : "Google Sign-In popup could not finish here. Open in a full browser tab or sign in with Mobile OTP above.";
+    } else {
+      authAlert = err && err.message ? err.message : "Google Sign-In failed.";
+    }
+    authScreen();
+  } finally {
+    authFlowInFlight = false;
+  }
+}
+
+function createGoogleSvg() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const paths = [
+    ["#4285F4", "M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"],
+    ["#34A853", "M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"],
+    ["#FBBC05", "M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.13-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"],
+    ["#EA4335", "M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"],
+  ];
+  for (const [fill, d] of paths) {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("fill", fill);
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+function appendBrowserFallback(container) {
+  const standaloneUrl = new URL(location.href);
+  if (standaloneUrl.hostname === "127.0.0.1")
+    standaloneUrl.hostname = "localhost";
+  if (authAlert) {
+    const alertBox = el("div", authAlert, "alert");
+    alertBox.setAttribute("role", "alert");
+    container.append(alertBox);
+  }
+  if (!phone && (window.self !== window.top || authAlert.includes("popup"))) {
+    const link = el("a", "Open in Browser to Sign In", "button-link");
+    link.href = standaloneUrl.toString();
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    container.append(link);
+  }
+}
+
+let showEndpointDrawer = false;
+
+function buildAuthAside() {
+  const aside = el("aside", undefined, "auth-aside");
+  const brand = el("div", undefined, "auth-aside-brand");
+  const logo = el("img");
+  logo.src = "vanarekha.png";
+  logo.alt = "";
+  brand.append(logo, el("span", "AranyaScan"));
+
+  const copy = el("div", undefined, "auth-aside-copy");
+  copy.append(
+    el("span", "Ecological Field Intelligence", "auth-aside-tag"),
+    el("h2", "Precision canopy & invasive regrowth monitoring."),
+    el(
+      "p",
+      "Standardised mobile field sweeps, on-device SqueezeNet segmentation, metric AR depth estimation, and longitudinal Cloud Firestore patch records.",
+    ),
+  );
+
+  const specs = el("div", undefined, "auth-aside-specs");
+  for (const [title, desc] of [
+    ["On-device ML", "SqueezeNet 1.1 ONNX"],
+    ["Spatial telemetry", "ARCore depth & GPS"],
+    ["Cloud sync", "Firestore Enterprise"],
+  ]) {
+    const cell = el("div");
+    cell.append(el("b", title), el("span", desc));
+    specs.append(cell);
+  }
+
+  aside.append(brand, copy, specs);
+  return aside;
+}
+
+function authScreen(readyDeepLink) {
+  page("auth");
+  const shell = el("div", undefined, "auth-shell");
+  shell.append(buildAuthAside());
+
+  const panel = el("section", undefined, "auth-main");
+  const syncState = phoneSyncStatus();
+  let serverUrlInput = null;
+
+  /* Clean top utility row */
+  const topRow = el("div", undefined, "auth-top-row");
+  const mobileBrand = el("div", undefined, "auth-mobile-brand");
+  const mLogo = el("img");
+  mLogo.src = "vanarekha.png";
+  mLogo.alt = "";
+  mobileBrand.append(mLogo, el("span", "AranyaScan"));
+  topRow.append(mobileBrand);
+
+  if (phone) {
+    const epBtn = el("button", undefined, "auth-endpoint-btn");
+    epBtn.type = "button";
+    epBtn.append(
+      svgIcon(
+        "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z",
+      ),
+      el("span", "Server"),
+    );
+    epBtn.onclick = () => {
+      showEndpointDrawer = !showEndpointDrawer;
+      authScreen(readyDeepLink);
+    };
+    topRow.append(epBtn);
+  }
+  panel.append(topRow);
+
+  const body = el("div", undefined, "auth-body");
+
+  if (!authReady) {
+    const heading = el("div", undefined, "auth-heading");
+    heading.append(
+      el("h1", "Connecting"),
+      el("p", "Preparing secure authentication…", "sub"),
+    );
+    body.append(heading);
+    panel.append(body, el("div", undefined, "auth-footer"));
+    shell.append(panel);
+    main.append(shell);
+    return;
+  }
+
+  /* First-time researcher profile completion (e.g. first Mobile OTP sign-in) */
+  if (!phone && authUser && needsProfileCompletion) {
+    const who = authUser.phoneNumber || authUser.email || "";
+    const heading = el("div", undefined, "auth-heading");
+    heading.append(
+      el("h1", "Complete your researcher profile"),
+      el(
+        "p",
+        who
+          ? "Signed in as " + who + ". Add your name so synced field surveys are attributed to you."
+          : "Add your name so synced field surveys are attributed to you.",
+        "sub",
+      ),
+    );
+    body.append(heading);
+
+    const stack = el("div", undefined, "m3-form-stack");
+    const nameInput = el("input");
+    nameInput.type = "text";
+    nameInput.autocomplete = "name";
+    nameInput.placeholder = "Dr. Aarav Sharma";
+    nameInput.value = profileFormName;
+    nameInput.oninput = () => {
+      profileFormName = nameInput.value;
+    };
+
+    const emailInput = el("input");
+    emailInput.type = "email";
+    emailInput.autocomplete = "email";
+    emailInput.placeholder = "aarav@atree.org";
+    emailInput.value = profileFormEmail || authUser.email || "";
+    const isGoogleEmailLocked = Boolean(authUser.email);
+    if (isGoogleEmailLocked) emailInput.readOnly = true;
+    emailInput.oninput = () => {
+      profileFormEmail = emailInput.value;
+    };
+
+    stack.append(
+      m3OutlinedField("Full name", nameInput, "onboard-name-input"),
+      m3OutlinedField(
+        isGoogleEmailLocked ? "Email address" : "Email address (optional)",
+        emailInput,
+        "onboard-email-input",
+        isGoogleEmailLocked ? "Managed by your Google Account" : "",
+      ),
+    );
+    body.append(stack);
+
+    if (profileFormError) {
+      const errBox = el("div", profileFormError, "alert");
+      errBox.setAttribute("role", "alert");
+      body.append(errBox);
+    }
+
+    const saveBtn = button(
+      body,
+      profileSaving ? "Saving…" : "Save & continue",
+      () => saveProfileChanges(nameInput.value, emailInput.value, true),
+      "m3-btn-filled btn-block auth-submit",
+    );
+    saveBtn.disabled = profileSaving;
+
+    nameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") saveBtn.click();
+    });
+    emailInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") saveBtn.click();
+    });
+
+    const switchWrap = el("div", undefined, "actions");
+    switchWrap.style.marginTop = "12px";
+    button(
+      switchWrap,
+      "Use a different account",
+      async () => {
+        await firebaseOps.signOut(firebaseAuth);
+        authUser = null;
+        needsProfileCompletion = false;
+        profileFormName = "";
+        profileFormEmail = "";
+        profileFormError = "";
+        authAlert = "";
+        authScreen();
+      },
+      "m3-btn-text",
+    );
+    body.append(switchWrap);
+
+    const footer = el("footer", undefined, "auth-footer");
+    footer.append(
+      el("span", "AranyaScan Ecological Survey"),
+      el("span", "Secured with Firebase & Cloud Firestore"),
+    );
+    panel.append(body, footer);
+    shell.append(panel);
+    main.append(shell);
+    setTimeout(() => nameInput.focus(), 50);
+    return;
+  }
+
+  /* Android browser handoff once authenticated */
+  if (!phone && androidAuthState && authUser && !otpSentTo) {
+    const who =
+      userProfile.name ||
+      authUser.displayName ||
+      authUser.email ||
+      authUser.phoneNumber ||
+      authUser.uid;
+    const heading = el("div", undefined, "auth-heading");
+    heading.append(
+      el("h1", "Continue to AranyaScan"),
+      el("p", "Verified session for " + who, "sub"),
+    );
+    body.append(heading);
+    button(
+      body,
+      "Open AranyaScan App",
+      async () => {
+        try {
+          const link = readyDeepLink || (await buildAndroidDeepLink(authUser));
+          location.href = link;
+        } catch (err) {
+          authAlert = err.message || "Unable to authorize this account.";
+          authScreen();
+        }
+      },
+      "m3-btn-filled btn-block auth-submit",
+    );
+    const switchWrap = el("div", undefined, "actions");
+    switchWrap.style.marginTop = "12px";
+    button(
+      switchWrap,
+      "Use a different account",
+      async () => {
+        await firebaseOps.signOut(firebaseAuth);
+        authUser = null;
+        needsProfileCompletion = false;
+        authAlert = "";
+        authScreen();
+      },
+      "m3-btn-text",
+    );
+    body.append(switchWrap);
+    appendBrowserFallback(body);
+    panel.append(body, el("div", undefined, "auth-footer"));
+    shell.append(panel);
+    main.append(shell);
+    return;
+  }
+
+  const heading = el("div", undefined, "auth-heading");
+  heading.append(
+    el(
+      "h1",
+      androidAuthState
+        ? "Verify researcher identity"
+        : authTab === "login"
+          ? "Sign in"
+          : "Create researcher account",
+    ),
+    el(
+      "p",
+      authTab === "login"
+        ? "Access field journals, patch trajectories, and synced observations."
+        : "Register your profile to record and synchronize Lantana surveys.",
+      "sub",
+    ),
+  );
+  body.append(heading);
+
+  /* M3 Primary Tabs (Sign in | Create account) */
+  const tabs = el("div", undefined, "m3-tabs");
+  tabs.setAttribute("role", "tablist");
+  for (const [id, label] of [
+    ["login", "Sign in"],
+    ["signup", "Create account"],
+  ]) {
+    const selected = authTab === id;
+    const btn = el("button", label, "m3-tab");
+    btn.type = "button";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", String(selected));
+    btn.onclick = () => {
+      authTab = id;
+      authAlert = "";
+      authScreen();
+    };
+    tabs.append(btn);
+  }
+  body.append(tabs);
+
+  if (!phone && otpSentTo) {
+    const statusRow = el("div", undefined, "m3-otp-banner");
+    statusRow.append(el("span", "Code sent to " + otpSentTo));
+    button(
+      statusRow,
+      "Change",
+      () => {
+        otpSentTo = "";
+        otpConfirmation = null;
+        authAlert = "";
+        authScreen();
+      },
+      "m3-btn-text",
+    );
+    body.append(statusRow);
+
+    const otpInput = el("input", undefined, "otp-code-field");
+    otpInput.type = "tel";
+    otpInput.inputMode = "numeric";
+    otpInput.autocomplete = "one-time-code";
+    otpInput.maxLength = 6;
+    otpInput.placeholder = "000000";
+    body.append(
+      m3OutlinedField(
+        "6-digit OTP code",
+        otpInput,
+        "otp-code-input",
+        "Enter the SMS verification code",
+      ),
+    );
+
+    const verifyBtn = button(
+      body,
+      authTab === "login" ? "Verify & sign in" : "Verify & create account",
+      () => verifyPhoneOtp(otpInput.value, verifyBtn),
+      "m3-btn-filled btn-block auth-submit",
+    );
+    otpInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") verifyPhoneOtp(otpInput.value, verifyBtn);
+    });
+
+    const resendRow = el("div", undefined, "actions");
+    resendRow.style.justifyContent = "space-between";
+    resendRow.append(el("small", "Didn’t receive an SMS?"));
+    const resendBtn = button(
+      resendRow,
+      resendSeconds > 0 ? "Resend in " + resendSeconds + "s" : "Resend code",
+      () => sendPhoneOtp(otpSentTo, resendBtn),
+      "m3-btn-text",
+    );
+    resendBtn.id = "resend-otp-btn";
+    resendBtn.disabled = resendSeconds > 0;
+    body.append(resendRow);
+    setTimeout(() => otpInput.focus(), 50);
+  } else {
+    const stack = el("div", undefined, "m3-form-stack");
+    let nameInput = null;
+    let emailInput = null;
+
+    if (authTab === "signup") {
+      nameInput = el("input");
+      nameInput.type = "text";
+      nameInput.autocomplete = "name";
+      nameInput.placeholder = "Dr. Aarav Sharma";
+      nameInput.value = signupName;
+      nameInput.oninput = () => {
+        signupName = nameInput.value;
+      };
+
+      emailInput = el("input");
+      emailInput.type = "email";
+      emailInput.autocomplete = "email";
+      emailInput.placeholder = "aarav@atree.org";
+      emailInput.value = signupEmail;
+      emailInput.oninput = () => {
+        signupEmail = emailInput.value;
+      };
+
+      stack.append(
+        m3OutlinedField("Full name", nameInput, "signup-name-input"),
+        m3OutlinedField("Email address", emailInput, "signup-email-input"),
+      );
+    }
+
+    /* Unified M3 Outlined Phone Input */
+    const ccSelect = el("select", undefined, "m3-cc-select");
+    ccSelect.setAttribute("aria-label", "Country code");
+    for (const [val, txt] of [
+      ["+91", "IN +91"],
+      ["+1", "US +1"],
+      ["+44", "GB +44"],
+      ["+61", "AU +61"],
+      ["+65", "SG +65"],
+      ["+971", "AE +971"],
+      ["custom", "INTL +"],
+    ]) {
+      const opt = el("option", txt);
+      opt.value = val;
+      if (val === countryCode) opt.selected = true;
+      ccSelect.append(opt);
+    }
+
+    const telInput = el("input");
+    telInput.type = "tel";
+    telInput.inputMode = "tel";
+    telInput.autocomplete = "tel-national";
+    telInput.placeholder =
+      countryCode === "custom" ? "+91 98765 43210" : "98765 43210";
+    telInput.value = phoneInputVal;
+    ccSelect.onchange = () => {
+      countryCode = ccSelect.value;
+      telInput.placeholder =
+        countryCode === "custom" ? "+91 98765 43210" : "98765 43210";
+    };
+    telInput.oninput = () => {
+      phoneInputVal = telInput.value;
+    };
+
+    let testHelper = null;
+    if (
+      phone ||
+      location.hostname === "localhost" ||
+      location.hostname === "127.0.0.1"
+    ) {
+      testHelper = el("button", "Use test number", "m3-inline-link");
+      testHelper.type = "button";
+      testHelper.onclick = () => {
+        countryCode = "+91";
+        ccSelect.value = "+91";
+        phoneInputVal = "99999 99999";
+        telInput.value = phoneInputVal;
+        if (authTab === "signup") {
+          if (nameInput && !nameInput.value.trim()) {
+            signupName = "Field Researcher";
+            nameInput.value = signupName;
+          }
+          if (emailInput && !emailInput.value.trim()) {
+            signupEmail = "researcher@atree.org";
+            emailInput.value = signupEmail;
+          }
+        }
+        notice("Test mobile +91 99999 99999 filled (OTP code: 123456).");
+      };
+    }
+
+    stack.append(
+      m3OutlinedField(
+        "Mobile number",
+        [ccSelect, telInput],
+        "phone-number-input",
+        "We'll send a one-time SMS code",
+        testHelper,
+      ),
+    );
+
+    if (phone && showEndpointDrawer) {
+      serverUrlInput = el("input");
+      serverUrlInput.type = "url";
+      serverUrlInput.value = syncState.url || "http://localhost:8081";
+      serverUrlInput.placeholder = "https://... or http://localhost:8081";
+      stack.append(
+        m3OutlinedField("Sync server URL", serverUrlInput, "srv-url"),
+      );
+    }
+
+    body.append(stack);
+
+    const otpBtn = button(
+      body,
+      otpSending
+        ? "Sending OTP…"
+        : authTab === "login"
+          ? "Send login OTP"
+          : "Send sign-up OTP",
+      () => {
+        if (nameInput) signupName = nameInput.value;
+        if (emailInput) signupEmail = emailInput.value;
+        phoneInputVal = telInput.value;
+
+        if (authTab === "signup") {
+          if (signupName.trim().length < 2) {
+            authAlert = "Enter your full name to create an account.";
+            authScreen();
+            return;
+          }
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(signupEmail.trim())) {
+            authAlert = "Enter a valid email address to create an account.";
+            authScreen();
+            return;
+          }
+        }
+
+        const e164 = normalizeE164(ccSelect.value, telInput.value);
+        if (phone) {
+          if (!/^\+[1-9]\d{7,14}$/.test(e164)) {
+            authAlert = "Enter a valid mobile number (e.g. 98765 43210).";
+            authScreen();
+            return;
+          }
+          const endpoint = serverUrlInput
+            ? serverUrlInput.value
+            : syncState.url;
+          Field.startAuth(
+            endpoint,
+            "phone",
+            e164,
+            authTab === "signup" ? signupName.trim() : "",
+            authTab === "signup" ? signupEmail.trim() : "",
+            authTab,
+          );
+        } else {
+          sendPhoneOtp(e164, otpBtn);
+        }
+      },
+      "m3-btn-filled btn-block auth-submit",
+    );
+    otpBtn.disabled = otpSending;
+    telInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") otpBtn.click();
+    });
+  }
+
+  const recaptchaHost = el("div");
+  recaptchaHost.id = "recaptcha-host";
+  const recaptchaSlot = el("div");
+  recaptchaSlot.id = "recaptcha-slot";
+  recaptchaHost.append(recaptchaSlot);
+  body.append(recaptchaHost);
+
+  const div = el("div", undefined, "m3-divider");
+  div.append(el("span", "or"));
+  body.append(div);
+
+  const gBtn = el("button", undefined, "m3-google-btn");
+  gBtn.type = "button";
+  gBtn.append(
+    createGoogleSvg(),
+    el(
+      "span",
+      authTab === "login" ? "Continue with Google" : "Sign up with Google",
+    ),
+  );
+  gBtn.onclick = () => {
+    if (phone) {
+      const endpoint = serverUrlInput ? serverUrlInput.value : syncState.url;
+      Field.startAuth(
+        endpoint,
+        "google",
+        "",
+        authTab === "signup" ? signupName.trim() : "",
+        authTab === "signup" ? signupEmail.trim() : "",
+        authTab,
+      );
+    } else {
+      signInGoogle();
+    }
+  };
+  body.append(gBtn);
+
+  appendBrowserFallback(body);
+
+  const footer = el("footer", undefined, "auth-footer");
+  footer.append(
+    el("span", "AranyaScan Ecological Survey"),
+    el("span", "Secured with Firebase & Cloud Firestore"),
+  );
+
+  panel.append(body, footer);
+  shell.append(panel);
+  main.append(shell);
+}
+
+/* ==========================================================================
+   ARCHITECTURAL MAIN APPLICATION VIEWS (ZERO FLOATING CARDS)
+   ========================================================================== */
+
 async function home() {
+  if (!isLoggedIn()) {
+    authScreen();
+    return;
+  }
   page("journal");
-  const hero = el("section", undefined, "hero");
+  try {
+    records = await list();
+  } catch (e) {
+    records = [];
+    notice(e.message);
+  }
+  if (currentPage !== "journal") return;
+
+  const uniquePatches = new Set(records.map((r) => r.patch)).size;
+  const confirmedCount = records.filter(
+    (r) =>
+      (r.photoCheck || r).identity === "likely_lantana" ||
+      (!r.identity && r.cover != null),
+  ).length;
+
+  const hero = el("section", undefined, "journal-hero");
   hero.append(
     el("h1", "Field journal"),
     el(
-      "span",
-      phone ? "Surveys saved on this phone" : "Survey monitoring dashboard",
+      "p",
+      phone
+        ? "Offline segmentation & repeat patch monitoring"
+        : "Synchronized field observations across patches",
     ),
   );
+  const stats = el("div", undefined, "journal-hero-stats");
+  for (const [num, lbl] of [
+    [String(records.length), "Visits"],
+    [String(uniquePatches), "Patches"],
+    [String(confirmedCount), "Confirmed"],
+  ]) {
+    const tile = el("div", undefined, "journal-hero-tile");
+    tile.append(el("b", num), el("small", lbl));
+    stats.append(tile);
+  }
+  hero.append(stats);
   main.append(hero);
+
   if (phone) {
-    const a = el("div", undefined, "actions");
-    button(a, "Scan plant", () => Field.scan("", "Baseline", ""), "primary");
-    main.append(a);
+    const headActions = el("div", undefined, "actions");
+    headActions.style.marginBottom = "18px";
+    button(headActions, "Import photo", () => Field.pick(), "btn-soft");
+    button(headActions, "Model check", () => Field.example());
+    main.append(headActions);
   }
-  main.append(el("h2", "Recent visits"));
-  try {
-    records = await list();
-    if (currentPage !== "journal") return;
-    if (!records.length)
-      main.append(
-        el(
-          "p",
-          phone
-            ? "Your first patch scan will appear here."
-            : "Synced visits will appear here.",
-          "sub",
-        ),
-      );
-    records.forEach(row);
-  } catch (e) {
-    notice(e.message);
+
+  if (phone) {
+    const fab = el("button", undefined, "m3-extended-fab");
+    fab.type = "button";
+    fab.append(
+      svgIcon(
+        "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm8-4h-3.17L15 3H9L7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Zm-8 13a5 5 0 1 1 0-10 5 5 0 0 1 0 10Z",
+      ),
+      el("span", "Scan patch"),
+    );
+    fab.onclick = () => Field.scan("", "Baseline", "");
+    main.append(fab);
   }
+
+  const bar = el("div", undefined, "section-bar");
+  bar.append(el("h2", "Recent observations"));
+  if (records.length) bar.append(el("small", records.length + " recorded"));
+  main.append(bar);
+
+  if (!records.length) {
+    main.append(
+      el(
+        "div",
+        phone
+          ? "No field visits recorded yet. Select “Scan patch” or “Import photo” to log your first survey."
+          : "No synced visits yet. Upload a patch scan from the AranyaScan Android app to view it here.",
+        "empty-state",
+      ),
+    );
+    return;
+  }
+  const listWrap = el("div", undefined, "m3-list");
+  records.forEach((v) => row(v, listWrap));
+  main.append(listWrap);
 }
+
 function photo(frame, mask) {
   const b = el("div", undefined, "photo");
   const img = el("img");
@@ -130,22 +1676,26 @@ function photo(frame, mask) {
   }
   return b;
 }
+
 function processingSweep() {
   page("processing");
   $("nav").hidden = true;
-  main.append(el("h1", "Saving your observation…"));
+  main.append(
+    el("h1", "Saving observation"),
+    el("p", "Running segmentation and writing survey metadata…", "sub"),
+  );
 }
 
 function depthSection(stats, sweep, visit) {
-  const section = el("section");
-  section.append(el("h2", "Measured sweep depth"));
+  const section = el("section", undefined, "m3-tonal-section");
+  section.append(el("h3", "Measured sweep depth"));
   const pct = (100 * stats.validCells) / stats.totalCells;
   section.append(
     el(
       "p",
       stats.validCells
         ? pct.toFixed(1) + "% of the saved depth overview has usable depth."
-        : "No usable depth in the overview. Move sideways with the patch in view and check AR setup under Connection.",
+        : "No usable depth in the overview. Move sideways with the patch in view and check AR setup under Account.",
       "sub",
     ),
   );
@@ -171,7 +1721,7 @@ function depthSection(stats, sweep, visit) {
       sweep.depthFrames +
         " of " +
         sweep.count +
-        " frames captured depth. Amber is 0.5 m, blue is 5 m. Clear areas have no accepted reading.",
+        " frames captured depth. Amber is 0.5 m, blue is 5 m.",
     ),
   );
   const slider = el("input"),
@@ -223,11 +1773,16 @@ function photoControls(visit, view) {
     showMask = true;
   let outline;
   if (mask)
-    outline = button(actions, "Hide outline", () => {
-      showMask = !showMask;
-      mask.hidden = !showMask;
-      outline.textContent = showMask ? "Hide outline" : "Show outline";
-    });
+    outline = button(
+      actions,
+      "Hide mask",
+      () => {
+        showMask = !showMask;
+        mask.hidden = !showMask;
+        outline.textContent = showMask ? "Hide mask" : "Show mask";
+      },
+      "btn-soft",
+    );
   if (phone) {
     const toggle = button(actions, "Show depth map", () => {
       visible = !visible;
@@ -288,20 +1843,31 @@ function identificationHelp(v) {
       return "The leaves were out of focus. Try again with the phone held steady.";
     if (v.identificationReason === "inconsistent")
       return "Only some views resembled Lantana. Try again with the same plant centred.";
-    return "There wasn’t enough visual evidence to identify Lantana. Try a clear view of the leaves or flowers.";
+    return "Insufficient visual evidence to confirm Lantana. Capture a clearer view of leaves or flower clusters.";
   }
   if (v.identity === "likely_lantana")
     return v.review
-      ? "Some views were unclear. Check the highlighted outline."
-      : "The outline shows where the app found likely Lantana.";
-  return "This older observation has no species check.";
+      ? "Some frames were uncertain. Verify the highlighted canopy mask below."
+      : "Highlighted canopy mask indicates predicted Lantana coverage.";
+  return "Legacy observation recorded without species classification.";
 }
 
 function importing() {
   page("import");
-  main.append(el("h1", "Analysing photograph…"));
+  main.append(
+    el("h1", "Analysing photograph"),
+    el("p", "Segmenting foliage and computing visible cover…", "sub"),
+  );
 }
+
 async function detail(id) {
+  if (!isLoggedIn()) {
+    authScreen();
+    return;
+  }
+  if (currentPage === "map" || currentPage === "journal") {
+    lastDetailOrigin = currentPage;
+  }
   page("detail");
   current = id;
   try {
@@ -309,106 +1875,123 @@ async function detail(id) {
     if (currentPage !== "detail" || current !== id) return;
     records = all;
     const result = v.photoCheck || v;
+
+    const backBar = el("div", undefined, "breadcrumb-bar");
+    button(
+      backBar,
+      lastDetailOrigin === "map" ? "← Back to patch map" : "← Back to journal",
+      () => (lastDetailOrigin === "map" ? map() : home()),
+      "btn-ghost",
+    );
+    main.append(backBar);
+
     main.append(
       el(
         "h1",
         result.identity === "unidentified"
-          ? "Couldn’t confirm Lantana"
+          ? "Unconfirmed observation"
           : identityLabel(result),
       ),
-      el("p", "Saved · " + time(v), "sub"),
-      el("p", identificationHelp(result)),
+      el("p", patchName(v) + " · " + v.phase + " · " + time(v), "sub"),
     );
+
+    const kpis = el("section", undefined, "m3-metrics-row");
+    for (const [lbl, val, accent] of [
+      [
+        "Visible cover",
+        result.cover == null ? "—" : result.cover.toFixed(1) + "%",
+        true,
+      ],
+      [
+        "Canopy height",
+        v.photoCheck || v.height == null ? "—" : v.height.toFixed(2) + " m",
+        false,
+      ],
+      [
+        "GPS accuracy",
+        v.accuracy == null ? "No fix" : "±" + Math.round(v.accuracy) + " m",
+        false,
+      ],
+    ]) {
+      const cell = el("div", undefined, accent ? "m3-metric-tile accent" : "m3-metric-tile");
+      cell.append(el("small", lbl), el("strong", val));
+      kpis.append(cell);
+    }
+    main.append(kpis);
+
+    main.append(el("p", identificationHelp(result), "sub"));
+
     const view = photo(
       v.photo,
       v.cover == null || v.photoCheck ? null : v.mask,
     );
     main.append(view, photoControls(v, view));
-    const info = el("details");
-    info.append(
-      el("summary", "Visit details"),
-      el("p", patchName(v) + " · " + v.phase),
-    );
-    if (v.restoredFromUsb)
-      info.append(el("small", "Recovered from the local archive"));
-    const depth = v.depth || v.sweepTrial?.depth;
-    if (depth) {
-      info.addEventListener("toggle", () => {
-        if (info.open && !info.querySelector(".measured-depth")) {
-          const measured = depthSection(depth, v.sweepTrial, v);
-          measured.classList.add("measured-depth");
-          info.append(measured);
-        }
-      });
-    }
-    if (v.photoCheck) {
-      const legacy = el("details");
-      legacy.append(
-        el("summary", "Original pilot estimate"),
-        photo(v.photo, v.mask),
-        el("small", v.cover.toFixed(1) + "% visible cover · species unchecked"),
-      );
-      info.append(legacy);
-    }
-    if (v.closeup) info.append(el("h2", "Close-up"), photo(v.closeup, null));
-    const numbers = el("div", undefined, "numbers");
-    for (const [label, value] of [
-      [
-        "Visible Lantana cover",
-        result.cover == null ? null : result.cover.toFixed(1) + "%",
-      ],
-      [
-        "Canopy height",
-        v.photoCheck || v.height == null ? null : v.height.toFixed(2) + " m",
-      ],
-    ]) {
-      if (value === null) continue;
-      const n = el("div");
-      n.append(el("small", label), el("b", value));
-      numbers.append(n);
-    }
-    if (numbers.children.length) main.append(numbers);
-    info.append(
+
+    const metaSec = el("section", undefined, "m3-tonal-section");
+    metaSec.append(
+      el("h3", "Telemetry & coordinates"),
       el(
-        "small",
+        "p",
         v.lat == null
-          ? "Location unavailable"
+          ? "GPS coordinates unavailable (imported photo or obstructed sky view)."
           : v.lat.toFixed(5) +
               ", " +
               v.lon.toFixed(5) +
-              " · GPS ±" +
-              Math.round(v.accuracy) +
-              " m",
+              " · " +
+              v.source +
+              " · " +
+              v.frames +
+              (v.frames === 1 ? " frame" : " frames"),
+        "sub",
       ),
     );
-    main.append(info);
-    if (!v.photoCheck && v.biomass)
-      main.append(
+    if (v.researcherName) {
+      metaSec.append(el("small", "Recorded by " + v.researcherName));
+    }
+    if (v.closeup) {
+      const cuSec = el("div");
+      cuSec.style.marginTop = "14px";
+      cuSec.append(el("h3", "Close-up verification"), photo(v.closeup, null));
+      metaSec.append(cuSec);
+    }
+    main.append(metaSec);
+
+    const depth = v.depth || v.sweepTrial?.depth;
+    if (depth) main.append(depthSection(depth, v.sweepTrial, v));
+
+    if (!v.photoCheck && v.biomass) {
+      const bioSec = el("section", undefined, "m3-tonal-section");
+      bioSec.append(
+        el("h3", "Allometric dry biomass"),
         el(
           "p",
-          "Estimated dry biomass " +
-            v.biomass.estimate.toFixed(2) +
-            " kg/m² (" +
+          v.biomass.estimate.toFixed(2) +
+            " kg/m² (interval " +
             v.biomass.low.toFixed(2) +
             "–" +
             v.biomass.high.toFixed(2) +
-            ")",
+            " kg/m²)",
+          "sub",
         ),
       );
+      main.append(bioSec);
+    }
+
     const past = records
       .filter((o) => o.patch === v.patch && o.at < v.at)
       .sort((a, b) => a.at - b.at);
     if (past.length) {
       const base = await read(past[0].id);
       if (currentPage !== "detail" || current !== id) return;
+      const diffSec = el("section", undefined, "m3-tonal-section");
       const pair = el("div", undefined, "pair");
       for (const item of [base, v]) {
         const side = el("div");
         side.append(photo(item.photo, null), el("small", time(item)));
         pair.append(side);
       }
-      main.append(
-        el("h2", "Change since first visit"),
+      diffSec.append(
+        el("h3", "Longitudinal comparison vs. baseline"),
         pair,
         el(
           "p",
@@ -418,166 +2001,1593 @@ async function detail(id) {
             base.cover != null &&
             v.model === base.model
             ? (v.cover - base.cover).toFixed(1) +
-                " percentage points of visible cover"
-            : "Cover change requires two measured visits using the same model.",
+                " percentage points cover delta"
+            : "Cover delta requires two measured visits with matching model version.",
+          "sub",
         ),
       );
+      main.append(diffSec);
     }
+
     if (phone) {
+      const revisitSec = el("section", undefined, "m3-tonal-section");
+      revisitSec.append(el("h3", "Follow-up field survey"));
+      const actions = el("div", undefined, "actions");
       if (
         result.identity === "unidentified" ||
         result.identity === "closeup_match"
-      )
+      ) {
         button(
-          main,
-          "Try another view",
+          actions,
+          "Retake view",
           () => Field.scan(v.patch, v.phase, ""),
-          "primary",
+          "btn-soft",
         );
+      }
       const stages = el("select");
       stages.setAttribute("aria-label", "Revisit stage");
       for (const s of ["After clearance", "Regrowth", "Baseline"])
         stages.append(el("option", s));
-      const actions = el("div", undefined, "actions");
       actions.append(stages);
       button(
         actions,
-        "Record a follow-up",
-        () => {
-          Field.scan(v.patch, stages.value, v.id);
-        },
-        "primary",
+        "Record follow-up visit",
+        () => Field.scan(v.patch, stages.value, v.id),
+        "btn-primary",
       );
-      info.append(actions);
+      revisitSec.append(actions);
+      main.append(revisitSec);
     }
   } catch (e) {
     notice("Unable to open this visit.");
   }
 }
-async function map() {
-  page("map");
-  main.append(
-    el("h1", "Patch map"),
-    el("p", "Survey locations · north up", "sub"),
-  );
-  try {
-    records = await list();
-    if (currentPage !== "map") return;
-    const pts = records.filter((v) => v.lat != null && v.lon != null);
-    if (!pts.length) {
-      main.append(el("p", "No geotagged visits yet."));
-      return;
-    }
-    const ns = "http://www.w3.org/2000/svg",
-      svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("viewBox", "0 0 500 320");
-    svg.classList.add("map");
-    const add = (tag, attrs) => {
-      const n = document.createElementNS(ns, tag);
-      Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v));
-      svg.append(n);
-      return n;
-    };
-    const lat0 = pts[0].lat,
-      lon0 = pts[0].lon,
-      mLon = 111320 * Math.cos((lat0 * Math.PI) / 180),
-      xs = pts.map((v) => (v.lon - lon0) * mLon),
-      ys = pts.map((v) => (v.lat - lat0) * 111320);
-    const xmin = Math.min(...xs),
-      xmax = Math.max(...xs),
-      ymin = Math.min(...ys),
-      ymax = Math.max(...ys),
-      scale = Math.max((xmax - xmin) / 430, (ymax - ymin) / 230, 0.5);
-    for (let i = 0; i < 500; i += 40)
-      add("line", { x1: i, y1: 0, x2: i, y2: 320 });
-    for (let i = 0; i < 320; i += 40)
-      add("line", { x1: 0, y1: i, x2: 500, y2: i });
-    pts.forEach((v, i) => {
-      let n = add("circle", {
-        cx: 250 + (xs[i] - (xmin + xmax) / 2) / scale,
-        cy: 150 - (ys[i] - (ymin + ymax) / 2) / scale,
-        r: 8,
-      });
-      n.onclick = () => detail(v.id);
-    });
-    add("text", { x: 12, y: 305 }).textContent =
-      "Grid spacing " + Math.round(40 * scale) + " m";
-    main.append(svg);
-    pts.forEach(row);
-  } catch (e) {
-    notice(e.message);
+
+/* ==========================================================================
+   GOOGLE MAPS LIVE POSITIONING & SPATIAL PATCH MATCH ENGINE
+   ========================================================================== */
+let mapsConfigCache = null;
+let activeMapController = null;
+let activeMapType = "hybrid";
+let patchMatchRadiusM = 25;
+let livePosition = null;
+let pinnedPosition = null;
+let liveTrackingEnabled = false;
+let geoWatchId = null;
+let positionErrorMsg = "";
+let mapsRuntimeError = "";
+let currentPatchSummaries = [];
+let selectedPatchId = null;
+let lastDetailOrigin = "journal";
+let mapUiRefs = null;
+
+function cleanupPatchMap() {
+  if (geoWatchId != null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(geoWatchId);
+    geoWatchId = null;
   }
+  liveTrackingEnabled = false;
+  pinnedPosition = null;
+  selectedPatchId = null;
+  if (activeMapController) {
+    try {
+      activeMapController.destroy();
+    } catch (_) {}
+    activeMapController = null;
+  }
+  mapUiRefs = null;
 }
-function settings() {
-  page("settings");
-  main.append(el("h1", phone ? "Settings" : "Dashboard connection"));
+
+function nextFollowUpStage(phase) {
+  return phase === "Baseline" ? "After clearance" : "Regrowth";
+}
+
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function bearingDegrees(lat1, lon1, lat2, lon2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const y = Math.sin(toRad(lon2 - lon1)) * Math.cos(toRad(lat2));
+  const x =
+    Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+    Math.sin(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.cos(toRad(lon2 - lon1));
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+function compassLabel(deg) {
+  const norm = ((deg % 360) + 360) % 360;
+  const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  return dirs[Math.round(norm / 45) % 8];
+}
+
+function formatHeading(deg) {
+  const norm = ((Math.round(deg) % 360) + 360) % 360;
+  return compassLabel(norm) + " " + norm + "°";
+}
+
+function formatDistance(meters) {
+  if (meters == null || !Number.isFinite(meters)) return "";
+  if (meters < 1000) return meters < 10 ? meters.toFixed(1) + " m" : Math.round(meters) + " m";
+  return (meters / 1000).toFixed(2) + " km";
+}
+
+function summarizePatches(visits) {
+  const byPatch = new Map();
+  for (const v of visits) {
+    if (v.lat == null || v.lon == null) continue;
+    const key = v.patch || v.id;
+    const existing = byPatch.get(key);
+    if (!existing) {
+      byPatch.set(key, {
+        patch: key,
+        label: patchName(v),
+        lat: Number(v.lat),
+        lon: Number(v.lon),
+        accuracy: v.accuracy != null ? Number(v.accuracy) : null,
+        latestVisit: v,
+        latestPhase: v.phase,
+        latestIdentity: (v.photoCheck || v).identity || "unidentified",
+        latestCover: !v.photoCheck && v.cover != null ? Number(v.cover) : null,
+        visitCount: 1,
+        visits: [v],
+      });
+    } else {
+      existing.visitCount += 1;
+      existing.visits.push(v);
+      if ((v.at || 0) > (existing.latestVisit.at || 0)) {
+        existing.latestVisit = v;
+        existing.lat = Number(v.lat);
+        existing.lon = Number(v.lon);
+        existing.accuracy = v.accuracy != null ? Number(v.accuracy) : existing.accuracy;
+        existing.latestPhase = v.phase;
+        existing.latestIdentity = (v.photoCheck || v).identity || "unidentified";
+        existing.latestCover = !v.photoCheck && v.cover != null ? Number(v.cover) : null;
+      }
+    }
+  }
+  return Array.from(byPatch.values()).sort(
+    (a, b) => (b.latestVisit.at || 0) - (a.latestVisit.at || 0),
+  );
+}
+
+function evaluatePatchMatches(patches, pos, radiusM) {
+  const evaluated = patches.map((p) => {
+    if (!pos || pos.lat == null || pos.lng == null) {
+      return { ...p, distanceM: null, bearingDeg: null, matchTier: "none", gpsOverlap: false };
+    }
+    const distanceM = haversineMeters(pos.lat, pos.lng, p.lat, p.lon);
+    const bearingDeg = bearingDegrees(pos.lat, pos.lng, p.lat, p.lon);
+    const combinedAcc = (Number(pos.accuracy) || 12) + (Number(p.accuracy) || 10);
+    const gpsOverlap = distanceM <= combinedAcc;
+    const matchTier =
+      distanceM <= radiusM
+        ? "exact"
+        : distanceM <= Math.max(radiusM * 4, 250)
+          ? "nearby"
+          : "far";
+    return { ...p, distanceM, bearingDeg, matchTier, gpsOverlap };
+  });
+  if (pos && pos.lat != null && pos.lng != null) {
+    evaluated.sort((a, b) => (a.distanceM ?? 1e12) - (b.distanceM ?? 1e12));
+  }
+  return evaluated;
+}
+
+async function fetchMapsConfig() {
+  if (mapsConfigCache && mapsConfigCache.apiKey) return mapsConfigCache;
+  const baseUrl = phone
+    ? (phoneSyncStatus().url || "http://localhost:8081").replace(/\/+$/, "")
+    : "";
+  try {
+    const resp = await fetch(baseUrl + "/api/maps-config", { cache: "no-store" });
+    if (resp.ok) {
+      mapsConfigCache = await resp.json();
+      return mapsConfigCache;
+    }
+  } catch (_) {}
+  return { apiKey: "", mapId: "DEMO_MAP_ID", hasServerGeolocation: false };
+}
+
+async function fallbackServerGeolocate() {
+  const cfg = await fetchMapsConfig();
+  if (!cfg.hasServerGeolocation || phone || !authUser) return null;
+  try {
+    const data = await api("/api/geolocate", "POST", { considerIp: true });
+    if (data && data.location && data.location.lat != null && data.location.lng != null) {
+      return {
+        lat: Number(data.location.lat),
+        lng: Number(data.location.lng),
+        accuracy: Number(data.accuracy) || 1000,
+        heading: null,
+        provider: "Google Geolocation API",
+        timestamp: Date.now(),
+      };
+    }
+  } catch (_) {}
+  return null;
+}
+
+function renderSelectedPatchCard(selected) {
+  if (!mapUiRefs || !mapUiRefs.patchCard || !mapUiRefs.mapWrap) return;
+  const { patchCard, mapWrap } = mapUiRefs;
+  if (!selected) {
+    patchCard.hidden = true;
+    patchCard.dataset.patchId = "";
+    patchCard._distEl = null;
+    patchCard.replaceChildren();
+    mapWrap.classList.remove("has-patch-card");
+    return;
+  }
+
+  const distText =
+    selected.distanceM != null
+      ? formatDistance(selected.distanceM) +
+        " " +
+        compassLabel(selected.bearingDeg) +
+        " (" +
+        Math.round(selected.bearingDeg) +
+        "°)"
+      : selected.lat.toFixed(5) + ", " + selected.lon.toFixed(5);
+
+  /* If same patch is already rendered, update live distance text in place so buttons never detach mid-tap */
+  if (!patchCard.hidden && patchCard.dataset.patchId === selected.patch) {
+    if (patchCard._distEl) patchCard._distEl.textContent = distText;
+    return;
+  }
+
+  patchCard.dataset.patchId = selected.patch;
+  patchCard.replaceChildren();
+
+  const top = el("div", undefined, "gm-patch-card-head");
+  const titleWrap = el("div", undefined, "gm-patch-card-title");
+  titleWrap.append(
+    el("h4", selected.label),
+    el("span", selected.latestPhase, "m3-status-chip chip-possible"),
+  );
+  const closeBtn = el("button", undefined, "gm-patch-card-close");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Close patch details");
+  closeBtn.append(
+    svgIcon(
+      "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
+    ),
+  );
+  closeBtn.onclick = (e) => {
+    e.stopPropagation();
+    selectedPatchId = null;
+    if (activeMapController && typeof activeMapController.setSelectedPatch === "function") {
+      activeMapController.setSelectedPatch(null);
+    }
+    renderSelectedPatchCard(null);
+  };
+  top.append(titleWrap, closeBtn);
+
+  const summary = el(
+    "p",
+    identityLabel({ identity: selected.latestIdentity }) +
+      (selected.latestCover != null
+        ? " · " + selected.latestCover.toFixed(1) + "% cover"
+        : "") +
+      " · " +
+      selected.visitCount +
+      (selected.visitCount === 1 ? " visit" : " visits"),
+    "gm-patch-card-meta",
+  );
+  const distEl = el("p", distText, "gm-patch-card-dist");
+  patchCard._distEl = distEl;
+
+  const acts = el("div", undefined, "gm-patch-card-actions");
+  const openBtn = button(
+    acts,
+    "Open visit",
+    (e) => {
+      e.stopPropagation();
+      detail(selected.latestVisit.id);
+    },
+    "m3-btn-tonal",
+  );
+  openBtn.setAttribute("aria-label", "Open visit for " + selected.label);
+
   if (phone) {
-    button(main, "Choose a saved photo", () => Field.pick());
-    main.append(el("h2", "Dashboard connection"));
-    main.append(
+    const nextStage = nextFollowUpStage(selected.latestPhase);
+    button(
+      acts,
+      "Follow-up",
+      (e) => {
+        e.stopPropagation();
+        Field.scan(selected.patch, nextStage, selected.latestVisit.id);
+      },
+      "m3-btn-filled",
+    );
+    if (typeof Field.pickAt === "function") {
+      button(
+        acts,
+        "Import",
+        (e) => {
+          e.stopPropagation();
+          Field.pickAt(
+            selected.lat,
+            selected.lon,
+            selected.accuracy || 10,
+            selected.patch,
+            nextStage,
+          );
+        },
+        "m3-btn-outlined",
+      );
+    }
+  }
+
+  patchCard.append(top, summary, distEl, acts);
+  patchCard.hidden = false;
+  mapWrap.classList.add("has-patch-card");
+}
+
+function refreshPatchMatchUi(shouldPan) {
+  if (currentPage !== "map" || !mapUiRefs) return;
+  const activeRefPos = pinnedPosition || livePosition;
+  const ranked = evaluatePatchMatches(
+    currentPatchSummaries,
+    activeRefPos,
+    patchMatchRadiusM,
+  );
+  const topCandidate = ranked.length ? ranked[0] : null;
+  const matched =
+    topCandidate && topCandidate.matchTier === "exact" ? topCandidate : null;
+
+  /* Update floating Google Maps HUD GPS pill & radius badge */
+  const { hudPill, radiusPill, trackBtn, alertSlot, matchSlot, listSlot, countLabel } =
+    mapUiRefs;
+  if (radiusPill) {
+    radiusPill.textContent =
+      (activeMapType[0].toUpperCase() + activeMapType.slice(1)) +
+      " · " +
+      patchMatchRadiusM +
+      " m";
+  }
+  if (hudPill) {
+    hudPill.replaceChildren();
+    if (pinnedPosition && pinnedPosition.lat != null) {
+      hudPill.append(
+        el("span", "", "gm-hud-dot pinned"),
+        el(
+          "span",
+          "Pin · " +
+            pinnedPosition.lat.toFixed(5) +
+            ", " +
+            pinnedPosition.lng.toFixed(5),
+        ),
+      );
+    } else if (livePosition && livePosition.lat != null) {
+      const acc = Math.round(livePosition.accuracy || 0);
+      hudPill.append(
+        el("span", "", "gm-hud-dot live"),
+        el(
+          "span",
+          livePosition.lat.toFixed(5) +
+            ", " +
+            livePosition.lng.toFixed(5) +
+            (acc ? " · ±" + acc + " m" : "") +
+            (livePosition.heading != null
+              ? " · " + formatHeading(livePosition.heading)
+              : ""),
+        ),
+      );
+    } else {
+      hudPill.append(
+        el("span", "", "gm-hud-dot"),
+        el("span", "Tap Locate or tap map to pin"),
+      );
+    }
+  }
+  if (trackBtn) {
+    trackBtn.setAttribute("aria-pressed", String(liveTrackingEnabled));
+    trackBtn.textContent = liveTrackingEnabled ? "● Live" : "Live";
+  }
+
+  /* Surface any Maps auth / key / GPS errors in a visible role="alert" banner */
+  alertSlot.replaceChildren();
+  const errLines = [];
+  if (mapsRuntimeError) errLines.push(mapsRuntimeError);
+  if (positionErrorMsg) errLines.push(positionErrorMsg);
+  if (errLines.length) {
+    const box = el("div", undefined, "gm-alert-box");
+    box.setAttribute("role", "alert");
+    box.append(el("strong", "Google Maps / Positioning status"));
+    for (const msg of errLines) box.append(el("div", msg));
+    if (mapsRuntimeError && mapsRuntimeError.includes("GOOGLE_MAPS_CLIENT_KEY")) {
+      const tip = el("div");
+      tip.style.marginTop = "6px";
+      tip.append(
+        document.createTextNode("Create a referrer-restricted key in "),
+      );
+      const a = el("a", "Google Cloud Console → Maps Credentials");
+      const projParam =
+        firebaseConfig && firebaseConfig.projectId
+          ? "project=" + encodeURIComponent(firebaseConfig.projectId) + "&"
+          : "";
+      a.href =
+        "https://console.cloud.google.com/google/maps-apis/credentials?" +
+        projParam +
+        "utm_campaign=cloud_express_gmp";
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      tip.append(
+        a,
+        document.createTextNode(", add "),
+        el("code", "GOOGLE_MAPS_CLIENT_KEY=..."),
+        document.createTextNode(" to "),
+        el("code", ".env"),
+        document.createTextNode(", and restart the server. Spatial Patch Match still works below with GPS."),
+      );
+      box.append(tip);
+    }
+    alertSlot.append(box);
+  }
+
+  /* Update Google Maps markers, blue dot, accuracy halo, match ring, & vector polyline */
+  if (activeMapController && !mapsRuntimeError) {
+    try {
+      activeMapController.renderPatches(
+        ranked,
+        matched ? matched.patch : null,
+      );
+      if (livePosition) {
+        activeMapController.updateUserPosition(
+          livePosition,
+          patchMatchRadiusM,
+          pinnedPosition ? null : topCandidate,
+          Boolean(shouldPan),
+        );
+      }
+      if (typeof activeMapController.setManualPin === "function") {
+        activeMapController.setManualPin(pinnedPosition);
+      }
+    } catch (mapErr) {
+      try {
+        activeMapController.destroy();
+      } catch (_) {}
+      activeMapController = null;
+      if (!mapsRuntimeError) {
+        mapsRuntimeError =
+          "Google Maps failed to render (" +
+          ((mapErr && mapErr.message) || "API key blocked") +
+          "). Verify Maps JavaScript API is enabled and allowed on GOOGLE_MAPS_CLIENT_KEY.";
+      }
+    }
+  }
+
+  /* Update floating selected-patch card without detaching its buttons on live GPS ticks */
+  const selectedPatch = selectedPatchId
+    ? ranked.find((r) => r.patch === selectedPatchId) || null
+    : null;
+  if (selectedPatchId && !selectedPatch) selectedPatchId = null;
+  renderSelectedPatchCard(selectedPatch);
+
+  /* Update Patch Match Decision Panel */
+  matchSlot.replaceChildren();
+  const panel = el(
+    "section",
+    undefined,
+    matched
+      ? "match-panel matched"
+      : topCandidate && topCandidate.matchTier === "nearby"
+        ? "match-panel nearby"
+        : "match-panel",
+  );
+  if (matched) {
+    const headRow = el("div", undefined, "match-panel-head");
+    headRow.append(
+      el("h3", "Matched existing patch · " + matched.label),
       el(
-        "p",
-        "Visits stay on this phone and upload when a configured dashboard is reachable.",
+        "span",
+        matched.gpsOverlap ? "High GPS overlap" : "Within " + patchMatchRadiusM + " m",
+        "m3-status-chip chip-matched",
       ),
     );
-    button(main, "Configure sync", () => Field.setup());
-    const advanced = el("details");
-    advanced.append(el("summary", "Advanced"));
-    button(advanced, "Test the sample photo", () => Field.example());
-    button(advanced, "Set up AR measurements", () => Field.setupDepth());
-    main.append(advanced);
-  } else {
-    const input = el("input");
-    input.type = "password";
-    input.placeholder = "Dashboard access token";
-    main.append(input);
+    panel.append(
+      headRow,
+      el(
+        "p",
+        formatDistance(matched.distanceM) +
+          " " +
+          compassLabel(matched.bearingDeg) +
+          " (" +
+          Math.round(matched.bearingDeg) +
+          "°) · Latest stage: " +
+          matched.latestPhase +
+          " · " +
+          matched.visitCount +
+          (matched.visitCount === 1 ? " recorded visit" : " recorded visits"),
+        "sub",
+      ),
+    );
+    const acts = el("div", undefined, "actions");
+    if (phone) {
+      const stages = el("select");
+      stages.setAttribute("aria-label", "Follow-up stage");
+      for (const s of ["After clearance", "Regrowth", "Baseline"])
+        stages.append(el("option", s));
+      acts.append(stages);
+      button(
+        acts,
+        "Match & scan follow-up",
+        () => Field.scan(matched.patch, stages.value, matched.latestVisit.id),
+        "m3-btn-filled",
+      );
+      if (activeRefPos && typeof Field.pickAt === "function") {
+        button(
+          acts,
+          "Import photo for patch",
+          () =>
+            Field.pickAt(
+              activeRefPos.lat,
+              activeRefPos.lng,
+              activeRefPos.accuracy || 10,
+              matched.patch,
+              stages.value,
+            ),
+          "m3-btn-tonal",
+        );
+      }
+    }
     button(
-      main,
-      "Open dashboard",
+      acts,
+      "Open patch history",
+      () => detail(matched.latestVisit.id),
+      "m3-btn-text",
+    );
+    if (pinnedPosition) {
+      button(
+        acts,
+        "Clear pin",
+        () => {
+          pinnedPosition = null;
+          refreshPatchMatchUi(false);
+        },
+        "m3-btn-text",
+      );
+    }
+    panel.append(acts);
+  } else if (activeRefPos && topCandidate) {
+    const headRow = el("div", undefined, "match-panel-head");
+    headRow.append(
+      el(
+        "h3",
+        (pinnedPosition ? "Pinned spot · no " : "No ") +
+          "existing patch within " +
+          patchMatchRadiusM +
+          " m",
+      ),
+      el(
+        "span",
+        "Nearest: " + formatDistance(topCandidate.distanceM) + " " + compassLabel(topCandidate.bearingDeg),
+        "m3-status-chip chip-possible",
+      ),
+    );
+    panel.append(
+      headRow,
+      el(
+        "p",
+        "Closest recorded patch is " +
+          topCandidate.label +
+          " (" +
+          formatDistance(topCandidate.distanceM) +
+          " " +
+          compassLabel(topCandidate.bearingDeg) +
+          "). Walk closer, widen the radius, or record/import a new baseline patch here.",
+        "sub",
+      ),
+    );
+    const acts = el("div", undefined, "actions");
+    if (phone) {
+      if (typeof Field.pickAt === "function") {
+        button(
+          acts,
+          pinnedPosition ? "Import photo at pin" : "Import photo here",
+          () =>
+            Field.pickAt(
+              activeRefPos.lat,
+              activeRefPos.lng,
+              activeRefPos.accuracy || 10,
+              "",
+              "Baseline",
+            ),
+          "m3-btn-filled",
+        );
+      }
+      button(
+        acts,
+        "Start new Baseline scan",
+        () => Field.scan("", "Baseline", ""),
+        "m3-btn-tonal",
+      );
+    }
+    button(
+      acts,
+      "Focus " + topCandidate.label,
       () => {
-        access = input.value;
-        home();
+        if (activeMapController) {
+          activeMapController.focusPatch(topCandidate);
+          if (mapUiRefs && mapUiRefs.mapWrap) {
+            mapUiRefs.mapWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        } else {
+          detail(topCandidate.latestVisit.id);
+        }
       },
-      "primary",
+      "m3-btn-text",
+    );
+    if (pinnedPosition) {
+      button(
+        acts,
+        "Clear pin",
+        () => {
+          pinnedPosition = null;
+          refreshPatchMatchUi(false);
+        },
+        "m3-btn-text",
+      );
+    }
+    panel.append(acts);
+  } else if (activeRefPos) {
+    panel.append(
+      el(
+        "h3",
+        pinnedPosition
+          ? "Map pin selected · ready to import photo"
+          : "GPS locked · ready for first geotagged patch",
+      ),
+      el(
+        "p",
+        "No geotagged patches recorded yet. Scan or import a photograph to plot your first baseline patch at this location.",
+        "sub",
+      ),
+    );
+    const acts = el("div", undefined, "actions");
+    if (phone) {
+      if (typeof Field.pickAt === "function") {
+        button(
+          acts,
+          pinnedPosition ? "Import photo at pin" : "Import photo here",
+          () =>
+            Field.pickAt(
+              activeRefPos.lat,
+              activeRefPos.lng,
+              activeRefPos.accuracy || 10,
+              "",
+              "Baseline",
+            ),
+          "m3-btn-filled",
+        );
+      }
+      button(
+        acts,
+        "Start Baseline scan",
+        () => Field.scan("", "Baseline", ""),
+        "m3-btn-tonal",
+      );
+    }
+    if (pinnedPosition) {
+      button(
+        acts,
+        "Clear pin",
+        () => {
+          pinnedPosition = null;
+          refreshPatchMatchUi(false);
+        },
+        "m3-btn-text",
+      );
+    }
+    if (acts.children.length) panel.append(acts);
+  } else {
+    panel.append(
+      el("h3", "Spatial Patch Match & Geotagged Import"),
+      el(
+        "p",
+        "Tap “Locate me” for live GPS Patch Match, or tap any spot on Google Maps to pin a location and import a photo directly onto the map.",
+        "sub",
+      ),
     );
   }
-  main.append(
-    el("h2", "Model and imagery"),
+  matchSlot.append(panel);
+
+  /* Update Geotagged Patches List (nearest-first when positioned) */
+  if (countLabel) {
+    countLabel.textContent =
+      ranked.length +
+      (ranked.length === 1 ? " patch" : " patches") +
+      (livePosition ? " · sorted by distance" : "");
+  }
+  listSlot.replaceChildren();
+  if (!ranked.length) {
+    listSlot.append(
+      el(
+        "div",
+        "No geotagged visits yet. Field scans recorded with an active GPS fix plot automatically here.",
+        "empty-state",
+      ),
+    );
+    return;
+  }
+  const listWrap = el("div", undefined, "m3-list");
+  for (const p of ranked) {
+    const b = button(
+      listWrap,
+      "",
+      () => {
+        if (activeMapController) {
+          activeMapController.focusPatch(p);
+          if (mapUiRefs && mapUiRefs.mapWrap) {
+            mapUiRefs.mapWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        } else {
+          detail(p.latestVisit.id);
+        }
+      },
+      "row",
+    );
+    const info = el("span", undefined, "row-main");
+    const titleRow = el("span", undefined, "row-title");
+    titleRow.append(
+      el("span", p.label),
+      el(
+        "span",
+        "· " + p.latestPhase + " · " + p.visitCount + (p.visitCount === 1 ? " visit" : " visits"),
+        "row-phase",
+      ),
+    );
+    const subText =
+      p.lat.toFixed(5) + ", " + p.lon.toFixed(5) + " · " + time(p.latestVisit);
+    info.append(titleRow, el("small", subText));
+
+    const metric = el("span", undefined, "metric");
+    if (p.distanceM != null) {
+      metric.append(
+        el(
+          "span",
+          formatDistance(p.distanceM) + " " + compassLabel(p.bearingDeg),
+          p.matchTier === "exact" ? "row-distance in-range" : "row-distance",
+        ),
+      );
+    } else if (p.latestCover != null) {
+      metric.append(el("span", Math.round(p.latestCover) + "%", "cover-value"));
+    }
+    metric.append(
+      p.matchTier === "exact"
+        ? el("span", "Matched", "m3-status-chip chip-matched")
+        : el(
+            "span",
+            identityLabel({ identity: p.latestIdentity }),
+            identityChipClass({ identity: p.latestIdentity }),
+          ),
+    );
+    b.append(info, metric);
+  }
+  listSlot.append(listWrap);
+}
+
+function onNativePosition(pos) {
+  if (!pos || pos.lat == null || pos.lng == null) {
+    if (pos && pos.permissionGranted) {
+      positionErrorMsg =
+        "Waiting for Android GPS satellite fix… Move near an open sky view or set a location in Emulator Extended Controls.";
+      refreshPatchMatchUi(false);
+    }
+    return;
+  }
+  positionErrorMsg = "";
+  const isFirst = !livePosition;
+  livePosition = {
+    lat: Number(pos.lat),
+    lng: Number(pos.lng),
+    accuracy: pos.accuracy != null ? Number(pos.accuracy) : 15,
+    heading: pos.heading != null ? Number(pos.heading) : null,
+    provider: pos.provider || "Android GPS",
+    timestamp: pos.timestamp || Date.now(),
+  };
+  refreshPatchMatchUi(isFirst);
+}
+
+function onNativePositionError(msg) {
+  positionErrorMsg = msg || "Android location unavailable.";
+  liveTrackingEnabled = false;
+  refreshPatchMatchUi(false);
+}
+
+async function locateOnce(panToMe) {
+  positionErrorMsg = "";
+  if (phone) {
+    if (typeof Field.requestPosition === "function") {
+      Field.requestPosition();
+      try {
+        const cur = JSON.parse(Field.currentPosition());
+        if (cur && cur.lat != null && cur.lng != null) {
+          livePosition = {
+            lat: Number(cur.lat),
+            lng: Number(cur.lng),
+            accuracy: cur.accuracy != null ? Number(cur.accuracy) : 15,
+            heading: cur.heading != null ? Number(cur.heading) : null,
+            provider: cur.provider || "Android GPS",
+            timestamp: cur.timestamp || Date.now(),
+          };
+          refreshPatchMatchUi(Boolean(panToMe));
+        }
+      } catch (_) {}
+    }
+    return;
+  }
+  if (!navigator.geolocation) {
+    const serverPos = await fallbackServerGeolocate();
+    if (serverPos) {
+      livePosition = serverPos;
+      refreshPatchMatchUi(Boolean(panToMe));
+    } else {
+      positionErrorMsg = "Geolocation is not supported in this browser.";
+      refreshPatchMatchUi(false);
+    }
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    (p) => {
+      positionErrorMsg = "";
+      livePosition = {
+        lat: p.coords.latitude,
+        lng: p.coords.longitude,
+        accuracy: p.coords.accuracy,
+        heading:
+          typeof p.coords.heading === "number" && Number.isFinite(p.coords.heading)
+            ? p.coords.heading
+            : null,
+        provider: "Browser GPS",
+        timestamp: p.timestamp,
+      };
+      refreshPatchMatchUi(Boolean(panToMe));
+    },
+    async (err) => {
+      const serverPos = await fallbackServerGeolocate();
+      if (serverPos) {
+        livePosition = serverPos;
+        positionErrorMsg = "";
+        refreshPatchMatchUi(Boolean(panToMe));
+        return;
+      }
+      positionErrorMsg =
+        err && err.code === 1
+          ? "Location permission denied. Allow location access in browser settings to match nearby patches."
+          : "Unable to get current GPS position (" + ((err && err.message) || "timeout") + ").";
+      refreshPatchMatchUi(false);
+    },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 5000 },
+  );
+}
+
+function toggleLivePositioning() {
+  if (liveTrackingEnabled) {
+    liveTrackingEnabled = false;
+    if (geoWatchId != null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(geoWatchId);
+      geoWatchId = null;
+    }
+    refreshPatchMatchUi(false);
+    return;
+  }
+  liveTrackingEnabled = true;
+  if (phone) {
+    locateOnce(true);
+    refreshPatchMatchUi(false);
+    return;
+  }
+  if (!navigator.geolocation) {
+    locateOnce(true);
+    return;
+  }
+  geoWatchId = navigator.geolocation.watchPosition(
+    (p) => {
+      positionErrorMsg = "";
+      const first = !livePosition;
+      livePosition = {
+        lat: p.coords.latitude,
+        lng: p.coords.longitude,
+        accuracy: p.coords.accuracy,
+        heading:
+          typeof p.coords.heading === "number" && Number.isFinite(p.coords.heading)
+            ? p.coords.heading
+            : null,
+        provider: "Live GPS",
+        timestamp: p.timestamp,
+      };
+      refreshPatchMatchUi(first);
+    },
+    (err) => {
+      positionErrorMsg =
+        err && err.code === 1
+          ? "Location permission denied. Enable location access for live tracking."
+          : "Live GPS interrupted (" + ((err && err.message) || "unavailable") + ").";
+      liveTrackingEnabled = false;
+      refreshPatchMatchUi(false);
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 },
+  );
+  refreshPatchMatchUi(false);
+}
+
+async function map() {
+  if (!isLoggedIn()) {
+    authScreen();
+    return;
+  }
+  page("map");
+  mapsRuntimeError = "";
+
+  /* Compact Single-Row Header */
+  const head = el("div", undefined, "map-head");
+  head.append(el("h1", "Patch map"));
+  const radiusPill = el("button", "Hybrid · " + patchMatchRadiusM + " m", "map-radius-pill");
+  radiusPill.type = "button";
+  head.append(radiusPill);
+  main.append(head);
+
+  const alertSlot = el("div");
+  main.append(alertSlot);
+
+  /* Map-First Google Maps Viewport with Floating M3 HUD Controls */
+  const mapWrap = el("div", undefined, "map-wrap");
+  const mapCanvas = el("div", undefined, "gm-canvas");
+  mapCanvas.id = "patch-google-map";
+  mapWrap.append(mapCanvas);
+
+  /* Top HUD: Live Coordinates Pill + Circular Layers Button */
+  const hudTop = el("div", undefined, "gm-hud-top");
+  const hudPill = el("div", undefined, "gm-hud-pill");
+  const layersBtn = el("button", undefined, "gm-circle-btn");
+  layersBtn.type = "button";
+  layersBtn.setAttribute("aria-label", "Map layers and match radius");
+  layersBtn.append(
+    svgIcon(
+      "M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z",
+    ),
+  );
+  hudTop.append(hudPill, layersBtn);
+  mapWrap.append(hudTop);
+
+  /* Floating Layers & Match Radius Popover */
+  const layersSheet = el("div", undefined, "gm-layers-sheet");
+  layersSheet.hidden = true;
+  layersSheet.append(el("span", "Map type", "gm-sheet-label"));
+  const typeGrid = el("div", undefined, "gm-chip-grid");
+  for (const [id, lbl] of [
+    ["hybrid", "Hybrid"],
+    ["satellite", "Satellite"],
+    ["terrain", "Terrain"],
+    ["roadmap", "Map"],
+  ]) {
+    const c = el("button", lbl, "m3-filter-chip");
+    c.type = "button";
+    c.setAttribute("aria-pressed", String(activeMapType === id));
+    c.onclick = () => {
+      activeMapType = id;
+      for (const sibling of typeGrid.children)
+        sibling.setAttribute("aria-pressed", String(sibling === c));
+      if (activeMapController) activeMapController.setMapType(id);
+      refreshPatchMatchUi(false);
+    };
+    typeGrid.append(c);
+  }
+  layersSheet.append(typeGrid);
+
+  layersSheet.append(el("span", "Patch match radius", "gm-sheet-label"));
+  const radiusGrid = el("div", undefined, "gm-radius-grid");
+  for (const r of [15, 25, 50, 100]) {
+    const c = el("button", r + " m", "m3-filter-chip");
+    c.type = "button";
+    c.setAttribute("aria-pressed", String(patchMatchRadiusM === r));
+    c.onclick = () => {
+      patchMatchRadiusM = r;
+      for (const sibling of radiusGrid.children)
+        sibling.setAttribute("aria-pressed", String(sibling === c));
+      refreshPatchMatchUi(false);
+    };
+    radiusGrid.append(c);
+  }
+  layersSheet.append(radiusGrid);
+  mapWrap.append(layersSheet);
+
+  const toggleLayers = () => {
+    layersSheet.hidden = !layersSheet.hidden;
+  };
+  layersBtn.onclick = toggleLayers;
+  radiusPill.onclick = toggleLayers;
+
+  /* Bottom-Right Google Maps Action Stack: Live Pill + Circular Locate FAB */
+  const fabStack = el("div", undefined, "gm-fab-stack");
+  const trackBtn = el("button", "Live", "gm-live-pill");
+  trackBtn.type = "button";
+  trackBtn.setAttribute("aria-pressed", "false");
+  trackBtn.onclick = toggleLivePositioning;
+
+  const locateBtn = el("button", undefined, "gm-circle-btn locate-btn");
+  locateBtn.type = "button";
+  locateBtn.setAttribute("aria-label", "Locate me");
+  locateBtn.append(
+    svgIcon(
+      "M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z",
+    ),
+  );
+  locateBtn.onclick = () => {
+    pinnedPosition = null;
+    layersSheet.hidden = true;
+    locateOnce(true);
+  };
+  fabStack.append(trackBtn, locateBtn);
+  mapWrap.append(fabStack);
+
+  /* Floating M3 Selected Patch Card (native DOM overlay — never closed by GPS ticks) */
+  const patchCard = el("div", undefined, "gm-patch-card");
+  patchCard.hidden = true;
+  patchCard.setAttribute("role", "dialog");
+  patchCard.setAttribute("aria-label", "Selected patch details");
+  mapWrap.append(patchCard);
+
+  main.append(mapWrap);
+
+  const matchSlot = el("div");
+  main.append(matchSlot);
+
+  const bar = el("div", undefined, "section-bar");
+  const countLabel = el("small", "");
+  bar.append(el("h2", "Geotagged patches"), countLabel);
+  main.append(bar);
+
+  const listSlot = el("div");
+  main.append(listSlot);
+
+  mapUiRefs = {
+    mapWrap,
+    patchCard,
+    hudPill,
+    radiusPill,
+    trackBtn,
+    alertSlot,
+    matchSlot,
+    listSlot,
+    countLabel,
+  };
+
+  try {
+    const [allVisits, cfg] = await Promise.all([list(), fetchMapsConfig()]);
+    if (currentPage !== "map") return;
+    records = allVisits;
+    currentPatchSummaries = summarizePatches(records);
+
+    /* Seed initial native GPS fix if permission is already granted on Android */
+    if (phone && typeof Field.currentPosition === "function") {
+      try {
+        const cur = JSON.parse(Field.currentPosition());
+        if (cur && cur.lat != null && cur.lng != null) {
+          livePosition = {
+            lat: Number(cur.lat),
+            lng: Number(cur.lng),
+            accuracy: cur.accuracy != null ? Number(cur.accuracy) : 15,
+            heading: cur.heading != null ? Number(cur.heading) : null,
+            provider: cur.provider || "Android GPS",
+            timestamp: cur.timestamp || Date.now(),
+          };
+        }
+      } catch (_) {}
+    }
+
+    if (!cfg || !cfg.apiKey) {
+      mapWrap.hidden = true;
+      mapsRuntimeError =
+        "Google Maps is not configured yet (missing GOOGLE_MAPS_CLIENT_KEY in .env).";
+      refreshPatchMatchUi(false);
+      return;
+    }
+
+    if (typeof window.AranyaMaps === "undefined") {
+      mapWrap.hidden = true;
+      mapsRuntimeError = "Google Maps client bundle (maps-bundle.js) failed to load.";
+      refreshPatchMatchUi(false);
+      return;
+    }
+
+    const initialCenter = livePosition
+      ? { lat: livePosition.lat, lng: livePosition.lng }
+      : currentPatchSummaries.length
+        ? { lat: currentPatchSummaries[0].lat, lng: currentPatchSummaries[0].lon }
+        : { lat: 12.9716, lng: 77.5946 };
+
+    activeMapController = await window.AranyaMaps.createPatchMapController({
+      container: mapCanvas,
+      apiKey: cfg.apiKey,
+      mapId: cfg.mapId || "DEMO_MAP_ID",
+      initialCenter,
+      initialZoom: currentPatchSummaries.length || livePosition ? 17 : 6,
+      mapTypeId: activeMapType,
+      onSelectPatch: (p) => {
+        layersSheet.hidden = true;
+        selectedPatchId = p ? p.patch : null;
+        if (p) pinnedPosition = null;
+        refreshPatchMatchUi(false);
+      },
+      onMapClick: (coords) => {
+        layersSheet.hidden = true;
+        selectedPatchId = null;
+        pinnedPosition = {
+          lat: coords.lat,
+          lng: coords.lng,
+          accuracy: 10,
+          provider: "Map pin",
+        };
+        refreshPatchMatchUi(false);
+      },
+      onAuthError: (msg) => {
+        if (activeMapController) {
+          try {
+            activeMapController.destroy();
+          } catch (_) {}
+          activeMapController = null;
+        }
+        mapWrap.hidden = true;
+        mapsRuntimeError = msg;
+        refreshPatchMatchUi(false);
+      },
+    });
+    if (currentPage !== "map") {
+      cleanupPatchMap();
+      return;
+    }
+    refreshPatchMatchUi(Boolean(livePosition));
+  } catch (e) {
+    mapsRuntimeError =
+      e && e.message ? e.message : "Unable to initialize Google Maps.";
+    mapWrap.hidden = !activeMapController;
+    refreshPatchMatchUi(false);
+  }
+}
+
+function initialsFor(label) {
+  const parts = label.replace(/^\+/, "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return ((parts[0] && parts[0][0]) || "A").toUpperCase();
+}
+
+function settingsRow(container, title, subtitle, btnLabel, onClick, btnCls) {
+  const r = el("div", undefined, "m3-settings-row");
+  const copy = el("div", undefined, "m3-settings-copy");
+  copy.append(el("b", title), el("small", subtitle));
+  r.append(copy);
+  if (btnLabel && onClick) {
+    button(r, btnLabel, onClick, btnCls || "");
+  }
+  container.append(r);
+}
+
+function settings() {
+  if (!isLoggedIn()) {
+    authScreen();
+    return;
+  }
+  page("settings");
+  const head = el("div", undefined, "page-head");
+  head.append(el("h1", "Account & settings"));
+  main.append(head);
+
+  const label = currentIdentityLabel();
+  const acctBar = el("section", undefined, "m3-account-header");
+  const ident = el("div", undefined, "m3-account-identity");
+  ident.append(el("div", initialsFor(label), "m3-avatar"));
+  const meta = el("div");
+  meta.append(el("h3", label));
+
+  const sync = phone ? phoneSyncStatus() : null;
+  const currentName = phone
+    ? sync.name || ""
+    : userProfile.name || (authUser && authUser.displayName) || "";
+  const currentEmail = phone
+    ? sync.email || ""
+    : userProfile.email || (authUser && authUser.email) || "";
+  const currentPhone = phone
+    ? sync.phone || ""
+    : userProfile.phone || (authUser && authUser.phoneNumber) || "";
+  const isPhoneProvider = phone
+    ? sync.provider === "phone" || (!sync.email && Boolean(sync.phone))
+    : Boolean(authUser && authUser.phoneNumber && !authUser.email);
+
+  const detailsLine = [currentEmail, currentPhone]
+    .filter((x) => x && x !== label)
+    .join(" · ");
+  if (detailsLine) meta.append(el("p", detailsLine, "sub"));
+  const methodLabel = isPhoneProvider ? "Mobile OTP" : "Google Account";
+  meta.append(
+    el(
+      "small",
+      phone
+        ? methodLabel + " · Cloud Firestore sync active"
+        : "Authenticated via Firebase " + methodLabel + " · Cloud Firestore",
+    ),
+  );
+  ident.append(meta);
+  acctBar.append(ident);
+
+  const acctActions = el("div", undefined, "m3-account-actions");
+  button(
+    acctActions,
+    editingProfile ? "Close edit" : "Edit profile",
+    () => {
+      editingProfile = !editingProfile;
+      if (editingProfile) {
+        profileFormName = currentName;
+        profileFormEmail = currentEmail;
+        profileFormError = "";
+      }
+      settings();
+    },
+    "m3-btn-tonal",
+  );
+  if (phone) {
+    button(acctActions, "Sign out", () => Field.signOutSync(), "m3-btn-error");
+  } else {
+    button(
+      acctActions,
+      "Sign out",
+      async () => {
+        stopFirestoreListeners();
+        await firebaseOps.signOut(firebaseAuth);
+        authUser = null;
+        userProfile = { name: "", email: "", phone: "" };
+        records = [];
+        authAlert = "";
+        editingProfile = false;
+        confirmDeleteAccount = false;
+        needsProfileCompletion = false;
+        notice("Signed out.");
+        authScreen();
+      },
+      "m3-btn-error",
+    );
+  }
+  acctBar.append(acctActions);
+  main.append(acctBar);
+
+  if (editingProfile) {
+    const editSec = el("section", undefined, "m3-tonal-section");
+    editSec.append(el("h3", "Edit researcher profile"));
+    const stack = el("div", undefined, "m3-form-stack");
+    stack.style.marginTop = "12px";
+
+    const nameInput = el("input");
+    nameInput.type = "text";
+    nameInput.autocomplete = "name";
+    nameInput.placeholder = "Dr. Aarav Sharma";
+    nameInput.value = profileFormName;
+    nameInput.oninput = () => {
+      profileFormName = nameInput.value;
+    };
+
+    const emailInput = el("input");
+    emailInput.type = "email";
+    emailInput.autocomplete = "email";
+    emailInput.placeholder = "aarav@atree.org";
+    emailInput.value = profileFormEmail;
+    const lockEmail = !isPhoneProvider && Boolean(currentEmail);
+    if (lockEmail) emailInput.readOnly = true;
+    emailInput.oninput = () => {
+      profileFormEmail = emailInput.value;
+    };
+
+    stack.append(
+      m3OutlinedField("Full name", nameInput, "edit-profile-name"),
+      m3OutlinedField(
+        lockEmail ? "Email address" : "Email address (optional)",
+        emailInput,
+        "edit-profile-email",
+        lockEmail ? "Managed by your Google Account" : "",
+      ),
+    );
+    editSec.append(stack);
+
+    if (profileFormError) {
+      const errBox = el("div", profileFormError, "alert");
+      errBox.setAttribute("role", "alert");
+      editSec.append(errBox);
+    }
+
+    const editBtns = el("div", undefined, "actions");
+    editBtns.style.marginTop = "16px";
+    const saveBtn = button(
+      editBtns,
+      profileSaving ? "Saving…" : "Save changes",
+      () => saveProfileChanges(nameInput.value, emailInput.value, false),
+      "m3-btn-filled",
+    );
+    saveBtn.disabled = profileSaving;
+    button(
+      editBtns,
+      "Cancel",
+      () => {
+        editingProfile = false;
+        profileSaving = false;
+        profileFormError = "";
+        settings();
+      },
+      "m3-btn-text",
+    );
+    editSec.append(editBtns);
+    main.append(editSec);
+  }
+
+  if (phone) {
+    const bar = el("div", undefined, "section-bar");
+    bar.append(el("h2", "Field tools & configuration"));
+    main.append(bar);
+
+    const listWrap = el("div", undefined, "m3-list");
+    settingsRow(
+      listWrap,
+      "Sync server endpoint",
+      sync.url || "http://localhost:8081",
+      "Configure",
+      () => Field.setup(),
+    );
+    settingsRow(
+      listWrap,
+      "ARCore depth sensor",
+      "Calibrate metric camera sweep depth estimation",
+      "Configure",
+      () => Field.setupDepth(),
+    );
+    settingsRow(
+      listWrap,
+      "Import archive photograph",
+      "Run SqueezeNet segmentation on an existing image",
+      "Import",
+      () => Field.pick(),
+      "m3-btn-tonal",
+    );
+    settingsRow(
+      listWrap,
+      "Reference model check",
+      "Validate bundled ONNX weights on CC0 sample",
+      "Run check",
+      () => Field.example(),
+    );
+    main.append(listWrap);
+  }
+
+  const acctBarTitle = el("div", undefined, "section-bar");
+  acctBarTitle.append(el("h2", "Account management"));
+  main.append(acctBarTitle);
+
+  const mgmtList = el("div", undefined, "m3-list");
+  settingsRow(
+    mgmtList,
+    "Delete account",
+    "Permanently remove your researcher profile and Firebase authentication account",
+    "Delete account",
+    () => {
+      if (phone) {
+        Field.deleteAccount();
+      } else {
+        confirmDeleteAccount = !confirmDeleteAccount;
+        settings();
+      }
+    },
+    "m3-btn-error",
+  );
+  main.append(mgmtList);
+
+  if (!phone && confirmDeleteAccount) {
+    const danger = el("section", undefined, "m3-danger-box");
+    danger.setAttribute("role", "alert");
+    danger.append(
+      el("h3", "Permanently delete your account?"),
+      el(
+        "p",
+        "This removes your researcher profile from Cloud Firestore and permanently deletes your Firebase Authentication account. This action cannot be undone.",
+      ),
+    );
+    const dActions = el("div", undefined, "actions");
+    const confirmBtn = button(
+      dActions,
+      deletingAccount ? "Deleting…" : "Confirm permanent delete",
+      () => deleteWebAccount(),
+      "m3-btn-error",
+    );
+    confirmBtn.disabled = deletingAccount;
+    const cancelBtn = button(
+      dActions,
+      "Cancel",
+      () => {
+        confirmDeleteAccount = false;
+        settings();
+      },
+      "m3-btn-text",
+    );
+    cancelBtn.disabled = deletingAccount;
+    danger.append(dActions);
+    main.append(danger);
+  }
+
+  const aboutSec = el("section", undefined, "m3-tonal-section");
+  aboutSec.append(
+    el("h3", "Model & scientific attribution"),
     el(
       "p",
-      "Offline species recognition uses Indian plant observations. The experimental mask uses sparse annotations from ten photographs. Forest validation and biomass calibration are pending.",
+      "On-device recognition runs SqueezeNet 1.1 with a 1×1 segmentation head trained on Indian Lantana camara observations, synced to Cloud Firestore (aranyascan-db).",
+      "sub",
     ),
     el(
       "small",
-      "Journal image by Maina Tudu, CC0. Full image credits accompany the training dataset.",
+      "Benchmark photograph by Maina Tudu (CC0). Full dataset attribution in data/CREDITS.md.",
     ),
   );
+  main.append(aboutSec);
 }
+
 function exampleResult(frame, mask, cover) {
   page("example");
+  const backRow = el("div", undefined, "breadcrumb-bar");
+  button(backRow, "← Back to account", () => settings(), "btn-ghost");
   main.append(
-    el("h1", "Example prediction"),
-    photo(frame, mask),
+    backRow,
+    el("h1", "Reference model verification"),
     el(
       "p",
       cover == null
         ? "Species unidentified"
-        : cover.toFixed(1) + "% predicted visible cover",
+        : cover.toFixed(1) + "% predicted visible Lantana cover",
+      "sub",
     ),
+    photo(frame, mask),
     el(
       "small",
-      "Training image · Maina Tudu, CC0. This example is excluded from survey records.",
+      "Training image · Maina Tudu, CC0. Excluded from saved survey records.",
     ),
   );
 }
+
 function back() {
-  if (currentPage === "scan") Field.cancel();
+  if (!isLoggedIn()) authScreen();
+  else if (currentPage === "scan") Field.cancel();
   else home();
 }
+
+async function initWebAuth() {
+  const standaloneUrl = new URL(location.href);
+  if (standaloneUrl.hostname === "127.0.0.1") {
+    standaloneUrl.hostname = "localhost";
+    location.replace(standaloneUrl.toString());
+    return;
+  }
+  authScreen();
+  try {
+    const cfgResp = await fetch("/firebase-config.json", { cache: "no-store" });
+    if (!cfgResp.ok) throw Error("Could not load /firebase-config.json.");
+    firebaseConfig = await cfgResp.json();
+    const [appMod, authMod, fsMod] = await Promise.all([
+      import("https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js"),
+      import("https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js"),
+      import("https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js"),
+    ]);
+    const fbApp = appMod.initializeApp(firebaseConfig);
+    firebaseAuth = authMod.getAuth(fbApp);
+    firebaseOps = authMod;
+    if (firebaseConfig.firestoreDatabaseId) {
+      firebaseDb = fsMod.getFirestore(
+        fbApp,
+        firebaseConfig.firestoreDatabaseId,
+      );
+      firebaseFs = fsMod;
+    }
+    if (androidForceSignOut) {
+      try {
+        if (typeof firebaseAuth.authStateReady === "function") {
+          await firebaseAuth.authStateReady();
+        }
+        await authMod.signOut(firebaseAuth);
+      } catch (_) {}
+      try {
+        const cleanUrl = new URL(location.href);
+        cleanUrl.searchParams.delete("force_signout");
+        history.replaceState(null, "", cleanUrl.toString());
+      } catch (_) {}
+    }
+    authMod.onAuthStateChanged(firebaseAuth, async (user) => {
+      authUser = user;
+      authReady = true;
+      if (authFlowInFlight) return;
+      if (!user) {
+        stopFirestoreListeners();
+        needsProfileCompletion = false;
+      }
+      if (androidAuthState) {
+        if (!user && !androidAutoTriggered) {
+          if (androidInitialMode === "google") {
+            androidAutoTriggered = true;
+            authScreen();
+            signInGoogle();
+            return;
+          }
+          if (
+            androidInitialMode === "phone" &&
+            /^\+[1-9]\d{7,14}$/.test(androidInitialPhone)
+          ) {
+            androidAutoTriggered = true;
+            authScreen();
+            sendPhoneOtp(androidInitialPhone);
+            return;
+          }
+        }
+        if (user && !otpSentTo && !needsProfileCompletion) {
+          try {
+            const prof = await syncUserProfile(user);
+            if (!prof || !prof.name || !prof.name.trim()) {
+              needsProfileCompletion = true;
+              profileFormName = "";
+              profileFormEmail = (prof && prof.email) || user.email || "";
+            }
+          } catch (_) {}
+        }
+        authScreen();
+        return;
+      }
+      if (user) {
+        try {
+          const prof = await syncUserProfile(user);
+          if (!prof || !prof.name || !prof.name.trim()) {
+            needsProfileCompletion = true;
+            profileFormName = "";
+            profileFormEmail = (prof && prof.email) || user.email || "";
+            authScreen();
+            return;
+          }
+          needsProfileCompletion = false;
+          startFirestoreListeners(user);
+          if (currentPage === "auth" || !currentPage) home();
+          else updateChrome();
+        } catch (err) {
+          stopFirestoreListeners();
+          authAlert = err.message || "Access denied.";
+          await authMod.signOut(firebaseAuth);
+          authUser = null;
+          needsProfileCompletion = false;
+          userProfile = { name: "", email: "", phone: "" };
+          authScreen();
+        }
+      } else {
+        userProfile = { name: "", email: "", phone: "" };
+        authScreen();
+      }
+    });
+  } catch (err) {
+    authReady = true;
+    authAlert =
+      err && err.message
+        ? err.message
+        : "Unable to initialize Firebase Authentication.";
+    authScreen();
+  }
+}
+
 $("journal").onclick = home;
 $("map").onclick = map;
 $("settings").onclick = settings;
+
 if (phone) {
-  $("settings").textContent = "Settings";
-  home();
-} else settings();
+  if (isLoggedIn()) home();
+  else authScreen();
+} else {
+  initWebAuth();
+}

@@ -1,0 +1,16 @@
+{
+  "name": "aranyascan",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AranyaScan Lantana field survey web & Android WebView client dependencies",
+  "type": "module",
+  "scripts": {
+    "build:maps": "esbuild mobile/app/src/main/assets/maps-client.mjs --bundle --format=iife --global-name=AranyaMaps --platform=browser --define:process.env.NODE_ENV=\\\"production\\\" --outfile=mobile/app/src/main/assets/maps-bundle.js"
+  },
+  "dependencies": {
+    "@googlemaps/js-api-loader": "^2.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

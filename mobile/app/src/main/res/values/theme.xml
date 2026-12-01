@@ -1,11 +1,14 @@
 <resources>
-    <color name="brand_blue">#0B57D0</color>
+    <color name="md_sys_color_primary">#0B57D0</color>
+    <color name="md_sys_color_surface">#FFFFFF</color>
+    <color name="md_sys_color_surface_container">#F0F4F9</color>
     <style name="SurveyTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">@color/brand_blue</item>
-        <item name="android:statusBarColor">#F8FAFF</item>
-        <item name="android:navigationBarColor">#F0F4FA</item>
+        <item name="android:colorPrimary">@color/md_sys_color_primary</item>
+        <item name="android:colorAccent">@color/md_sys_color_primary</item>
+        <item name="android:statusBarColor">@color/md_sys_color_surface</item>
+        <item name="android:navigationBarColor">@color/md_sys_color_surface_container</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:windowBackground">#F8FAFF</item>
+        <item name="android:windowBackground">@color/md_sys_color_surface</item>
     </style>
 </resources>

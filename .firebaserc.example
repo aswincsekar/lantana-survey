@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "YOUR_GCP_PROJECT_ID",
+    "production": "YOUR_GCP_PROJECT_ID"
+  }
+}
