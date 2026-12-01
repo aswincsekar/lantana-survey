@@ -74,25 +74,25 @@ rules_version = '2';
 //   delete: owner or admin
 //
 // Collection: patches/{patchId}
-//   get:      admin, owner (resource.data.ownerId == request.auth.uid), or non-existent ID check (resource == null)
+//   get:      owner (resource.data.ownerId == request.auth.uid) or admin
 //   list:     owner (resource.data.ownerId == request.auth.uid) or admin
 //   create:   authenticated researcher (ownerId == request.auth.uid, id == patchId, visitCount == 1, updatedAt >= firstObservedAt)
 //   update:   owner or admin -> ['latestPhase', 'latestIdentity', 'latestCover', 'latestHeight', 'lat', 'lon', 'visitCount', 'updatedAt'] (id, ownerId, firstObservedAt locked; visitCount increments by +1)
-//   delete:   owner or admin
+//   delete:   admin only (prevents owner delete-and-recreate bypass of immutability/visitCount)
 //
 // Collection: visits/{visitId}
-//   get:      admin, owner (resource.data.ownerId == request.auth.uid), or non-existent ID check (resource == null)
+//   get:      owner (resource.data.ownerId == request.auth.uid) or admin
 //   list:     owner (resource.data.ownerId == request.auth.uid) or admin
 //   create:   authenticated researcher (ownerId == request.auth.uid, id == visitId, parent /patches/{patch} exists and owned by caller)
 //   update:   none (scientific survey records are immutable once created)
-//   delete:   owner or admin
+//   delete:   admin only (prevents owner delete-and-recreate bypass of immutability)
 //
 // Collection: visit_media/{visitId}
-//   get:      admin, owner (resource.data.ownerId == request.auth.uid), or non-existent ID check (resource == null)
+//   get:      owner (resource.data.ownerId == request.auth.uid) or admin
 //   list:     none (media blobs are fetched strictly by document ID)
 //   create:   authenticated researcher (ownerId == request.auth.uid, id == visitId, parent /visits/{visitId} exists and owned by caller)
 //   update:   none (immutable)
-//   delete:   owner or admin
+//   delete:   admin only (prevents owner delete-and-recreate bypass of immutability)
 // ===============================================================
 
 service cloud.firestore {
@@ -188,12 +188,12 @@ service cloud.firestore {
         && isValidId(data.id)
         && isValidId(data.patch)
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
-        && (!('researcherName' in data) || (data.researcherName is string && data.researcherName.size() <= 120))
+        && (!('researcherName' in data) || data.researcherName == null || (data.researcherName is string && data.researcherName.size() <= 120))
         && data.at is int && data.at >= 0
         && data.phase in ['Baseline', 'After clearance', 'Regrowth']
         && data.source in ['Imported image', 'Camera sweep']
-        && (!('identity' in data) || data.identity in ['likely_lantana', 'closeup_match', 'unidentified'])
-        && (!('identificationReason' in data) || data.identificationReason in ['blur', 'inconsistent', 'no_match'])
+        && (!('identity' in data) || data.identity == null || data.identity in ['likely_lantana', 'closeup_match', 'unidentified'])
+        && (!('identificationReason' in data) || data.identificationReason == null || data.identificationReason in ['blur', 'inconsistent', 'no_match'])
         && data.frames is int && data.frames >= 1 && data.frames <= 1000
         && data.review is bool
         && data.model is string && data.model.size() >= 1 && data.model.size() <= 128
@@ -203,7 +203,7 @@ service cloud.firestore {
         && isOptionalBoundedNumber(data, 'lon', -180, 180)
         && isOptionalBoundedNumber(data, 'accuracy', 0, 1000000)
         && isOptionalBoundedNumber(data, 'heading', 0, 360)
-        && (!('hasCloseup' in data) || data.hasCloseup is bool);
+        && (!('hasCloseup' in data) || data.hasCloseup == null || data.hasCloseup is bool);
     }
 
     function isValidVisitMedia(data) {
@@ -229,15 +229,15 @@ service cloud.firestore {
         && request.resource.data.uid == userId
         && uidNotModified()
         && areImmutableFieldsUnchanged(['uid', 'createdAt'])
-        && (isAdmin() || areImmutableFieldsUnchanged(['role']));
+        && (areImmutableFieldsUnchanged(['role']) || isAdmin());
       allow delete: if isOwner(userId) || isAdmin();
     }
 
     match /patches/{patchId} {
       allow get: if isAuthenticated()
-        && (isAdmin() || resource == null || resource.data.ownerId == request.auth.uid);
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow list: if isAuthenticated()
-        && (isAdmin() || resource.data.ownerId == request.auth.uid);
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isAuthenticated()
         && isValidPatch(request.resource.data)
         && request.resource.data.id == patchId
@@ -245,20 +245,19 @@ service cloud.firestore {
         && request.resource.data.visitCount == 1
         && request.resource.data.updatedAt >= request.resource.data.firstObservedAt;
       allow update: if isAuthenticated()
-        && (isAdmin() || resource.data.ownerId == request.auth.uid)
+        && (resource.data.ownerId == request.auth.uid || isAdmin())
         && isValidPatch(request.resource.data)
         && areImmutableFieldsUnchanged(['id', 'ownerId', 'firstObservedAt'])
         && request.resource.data.visitCount == resource.data.visitCount + 1
         && request.resource.data.updatedAt >= resource.data.updatedAt;
-      allow delete: if isAuthenticated()
-        && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow delete: if isAdmin();
     }
 
     match /visits/{visitId} {
       allow get: if isAuthenticated()
-        && (isAdmin() || resource == null || resource.data.ownerId == request.auth.uid);
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow list: if isAuthenticated()
-        && (isAdmin() || resource.data.ownerId == request.auth.uid);
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isAuthenticated()
         && isValidVisit(request.resource.data)
         && request.resource.data.id == visitId
@@ -266,13 +265,12 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/patches/$(request.resource.data.patch))
         && get(/databases/$(database)/documents/patches/$(request.resource.data.patch)).data.ownerId == request.auth.uid;
       allow update: if false;
-      allow delete: if isAuthenticated()
-        && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow delete: if isAdmin();
     }
 
     match /visit_media/{visitId} {
       allow get: if isAuthenticated()
-        && (isAdmin() || resource == null || resource.data.ownerId == request.auth.uid);
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow list: if false;
       allow create: if isAuthenticated()
         && isValidVisitMedia(request.resource.data)
@@ -281,8 +279,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/visits/$(visitId))
         && get(/databases/$(database)/documents/visits/$(visitId)).data.ownerId == request.auth.uid;
       allow update: if false;
-      allow delete: if isAuthenticated()
-        && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow delete: if isAdmin();
     }
   }
 }

@@ -20,7 +20,8 @@ let records = [],
   unsubVisits = null,
   unsubPatches = null,
   authUser = null,
-  userProfile = { name: "", email: "", phone: "" },
+  userProfile = { name: "", email: "", phone: "", role: "researcher" },
+  hasAdminTokenClaim = false,
   authReady = phone,
   authAlert = "",
   authTab = "login",
@@ -336,10 +337,26 @@ function stopFirestoreListeners() {
   firestorePatches = [];
 }
 
+async function checkAdminClaim(user) {
+  if (!user || typeof user.getIdTokenResult !== "function") return false;
+  try {
+    const res = await user.getIdTokenResult();
+    return Boolean(res && res.claims && res.claims.admin === true);
+  } catch (_) {
+    return false;
+  }
+}
+
+function isCurrentUserAdmin() {
+  return Boolean(
+    hasAdminTokenClaim || (userProfile && userProfile.role === "admin"),
+  );
+}
+
 function startFirestoreListeners(user) {
   stopFirestoreListeners();
   if (!user || !firebaseDb || !firebaseFs || androidAuthState) return;
-  const isAdmin = Boolean(userProfile && userProfile.role === "admin");
+  const isAdmin = isCurrentUserAdmin();
   const visitsRef = firebaseFs.collection(firebaseDb, "visits");
   const patchesRef = firebaseFs.collection(firebaseDb, "patches");
   const visitsQuery = isAdmin
@@ -382,7 +399,7 @@ async function list() {
   if (phone) return JSON.parse(Field.visits());
   if (firestoreVisits !== null) return firestoreVisits;
   if (firebaseDb && firebaseFs && authUser) {
-    const isAdmin = Boolean(userProfile && userProfile.role === "admin");
+    const isAdmin = isCurrentUserAdmin();
     const visitsRef = firebaseFs.collection(firebaseDb, "visits");
     const q = isAdmin
       ? visitsRef
@@ -555,7 +572,14 @@ async function syncFirestoreUserDoc(user, nameHint, emailHint, explicitEmail) {
     (existing && existing.phone) ||
     ""
   ).slice(0, 24);
-  const resolvedRole = existing && existing.role ? existing.role : "researcher";
+  const claimAdmin = await checkAdminClaim(user);
+  hasAdminTokenClaim = claimAdmin;
+  const resolvedRole =
+    existing && existing.role
+      ? existing.role
+      : claimAdmin
+        ? "admin"
+        : "researcher";
   const docData = {
     uid: user.uid,
     name: resolvedName,
@@ -782,7 +806,8 @@ async function deleteWebAccount() {
       await firebaseOps.deleteUser(authUser);
     }
     authUser = null;
-    userProfile = { name: "", email: "", phone: "" };
+    hasAdminTokenClaim = false;
+    userProfile = { name: "", email: "", phone: "", role: "researcher" };
     records = [];
     authAlert = "";
     editingProfile = false;
@@ -3246,7 +3271,8 @@ function settings() {
         stopFirestoreListeners();
         await firebaseOps.signOut(firebaseAuth);
         authUser = null;
-        userProfile = { name: "", email: "", phone: "" };
+        hasAdminTokenClaim = false;
+        userProfile = { name: "", email: "", phone: "", role: "researcher" };
         records = [];
         authAlert = "";
         editingProfile = false;
@@ -3510,6 +3536,7 @@ async function initWebAuth() {
       if (authFlowInFlight) return;
       if (!user) {
         stopFirestoreListeners();
+        hasAdminTokenClaim = false;
         needsProfileCompletion = false;
       }
       if (androidAuthState) {

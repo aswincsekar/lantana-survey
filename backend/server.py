@@ -338,17 +338,20 @@ class FirestoreRestStore:
         self.id_token = id_token
         self.user = user
         self.uid = user.get("uid", "")
-        admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
-        self.is_admin = bool(user.get("admin")) or (
-            bool(admin_email)
-            and bool(user.get("email_verified"))
-            and (user.get("email") or "").lower() == admin_email
-        )
+        self.has_admin_claim = bool(user.get("admin") is True)
+        self._profile_cache = None
         encoded_db = urllib.parse.quote(database_id, safe="")
         self.base = (
             f"https://firestore.googleapis.com/v1/projects/{project_id}"
             f"/databases/{encoded_db}/documents"
         )
+
+    def is_admin_user(self, existing_profile=None):
+        """Matches firestore.rules isAdmin(): custom claim admin==true OR /users/{uid}.role=='admin'."""
+        if self.has_admin_claim:
+            return True
+        prof = existing_profile if existing_profile is not None else self.get_profile(self.uid)
+        return prof.get("role") == "admin"
 
     def _req(self, method, rel_path, payload=None):
         url = self.base + rel_path
@@ -375,10 +378,17 @@ class FirestoreRestStore:
             return err.code, parsed
 
     def get_profile(self, uid):
+        if uid == self.uid and self._profile_cache is not None:
+            return dict(self._profile_cache)
         code, doc = self._req("GET", f"/users/{urllib.parse.quote(uid, safe='')}")
         if code != 200:
+            if uid == self.uid:
+                self._profile_cache = {}
             return {}
-        return _from_fs_doc(doc)
+        parsed = _from_fs_doc(doc)
+        if uid == self.uid:
+            self._profile_cache = dict(parsed)
+        return parsed
 
     def save_profile(self, uid, profile):
         import re
@@ -391,7 +401,7 @@ class FirestoreRestStore:
         provider = profile.get("provider") or existing.get("provider") or (
             "phone" if self.user.get("phone_number") and not self.user.get("email") else "google"
         )
-        role = existing.get("role") or ("admin" if self.is_admin else "researcher")
+        role = existing.get("role") or ("admin" if self.has_admin_claim else "researcher")
         created_raw = existing.get("createdAt")
         raw_email = (profile.get("email") or "").strip()[:320]
         if raw_email and not re.match(
@@ -412,29 +422,25 @@ class FirestoreRestStore:
             ),
             "lastLoginAt": _to_fs_val(now),
         }
-        self._req(
+        p_code, _ = self._req(
             "PATCH",
             f"/users/{urllib.parse.quote(uid, safe='')}",
             {"fields": fields},
         )
+        if uid == self.uid and p_code in (200, 201):
+            self._profile_cache = _from_fs_doc({"fields": fields})
 
     def delete_profile(self, uid):
         code, _ = self._req("DELETE", f"/users/{urllib.parse.quote(uid, safe='')}")
+        if uid == self.uid and code in (200, 204, 404):
+            self._profile_cache = {}
         return code in (200, 204, 404)
 
     def _ensure_patch_for_visit(self, meta):
-        """Ensure /patches/{patchId} exists and is owned by caller before /visits/{visitId} is created."""
+        """Ensure /patches/{patchId} exists and is owned by caller before /visits/{visitId} is created.
+        Attempts POST directly to avoid pre-GET on non-existent IDs (no resource==null rule needed)."""
         patch_id = meta["patch"]
         qpatch = urllib.parse.quote(patch_id, safe="")
-        g_code, doc = self._req("GET", f"/patches/{qpatch}")
-        if g_code == 200:
-            cur = _from_fs_doc(doc)
-            if cur.get("ownerId") != self.uid:
-                return "denied", None
-            return "existing", cur
-        if g_code != 404:
-            return "denied", None
-
         identity = meta.get("identity") or "legacy"
         initial_doc = {
             "id": patch_id,
@@ -488,11 +494,6 @@ class FirestoreRestStore:
         )
 
     def _ensure_visit_media(self, key, qkey, full):
-        gm_code, _ = self._req("GET", f"/visit_media/{qkey}")
-        if gm_code == 200:
-            return True
-        if gm_code != 404:
-            return False
         media_doc = {
             "id": key,
             "ownerId": self.uid,
@@ -517,20 +518,6 @@ class FirestoreRestStore:
         full = json.loads(body)
         qkey = urllib.parse.quote(key, safe="")
 
-        gv_code, existing_visit_doc = self._req("GET", f"/visits/{qkey}")
-        if gv_code == 200:
-            cur = _from_fs_doc(existing_visit_doc)
-            if not (
-                cur.get("ownerId") == self.uid
-                and cur.get("patch") == meta.get("patch")
-                and cur.get("at") == meta.get("at")
-                and cur.get("cover") == meta.get("cover")
-            ):
-                return False
-            return self._ensure_visit_media(key, qkey, full)
-        if gv_code != 404:
-            return False
-
         patch_status, existing_patch = self._ensure_patch_for_visit(meta)
         if patch_status == "denied":
             return False
@@ -539,9 +526,13 @@ class FirestoreRestStore:
         visit_doc = {"ownerId": self.uid}
         if prof.get("name"):
             visit_doc["researcherName"] = prof["name"][:120]
+        optional_non_numeric = ("identity", "identificationReason", "hasCloseup")
         for k in FIRESTORE_VISIT_KEYS:
             if k in meta and k not in ("ownerId", "researcherName"):
-                visit_doc[k] = meta[k]
+                val = meta[k]
+                if k in optional_non_numeric and val is None:
+                    continue
+                visit_doc[k] = val
 
         v_code, _ = self._req(
             "POST",
@@ -585,7 +576,7 @@ class FirestoreRestStore:
 
     def list(self):
         structured = {"from": [{"collectionId": "visits"}], "limit": 200}
-        if not self.is_admin:
+        if not self.is_admin_user():
             structured["where"] = {
                 "fieldFilter": {
                     "field": {"fieldPath": "ownerId"},
@@ -860,6 +851,11 @@ def app(env, start):
 
     if method == "GET" and path == "/me":
         saved = store.get_profile(uid)
+        is_adm = (
+            store.is_admin_user(saved)
+            if isinstance(store, FirestoreRestStore)
+            else bool(user.get("admin") is True or saved.get("role") == "admin")
+        )
         return response(
             "200 OK",
             canonical(
@@ -868,8 +864,7 @@ def app(env, start):
                     "name": saved.get("name") or user.get("name") or "",
                     "email": user.get("email") or saved.get("email") or "",
                     "phone": user.get("phone_number") or saved.get("phone") or "",
-                    "role": saved.get("role")
-                    or ("admin" if getattr(store, "is_admin", False) else "researcher"),
+                    "role": "admin" if is_adm else (saved.get("role") or "researcher"),
                 }
             ),
         )

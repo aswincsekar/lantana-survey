@@ -269,6 +269,74 @@ class SurveyRoundTrip(unittest.TestCase):
         self.assertEqual(me_code, 200)
         self.assertEqual(json.loads(me_raw)["name"], "")
 
+    def test_firestore_admin_alignment_and_optional_nulls(self):
+        queries = []
+        docs = {
+            "/users/role-admin": {
+                "uid": {"stringValue": "role-admin"},
+                "role": {"stringValue": "admin"},
+            }
+        }
+
+        def fake_req(method, rel_path, payload=None):
+            if method == "POST" and rel_path == ":runQuery":
+                queries.append(payload["structuredQuery"])
+                return 200, []
+            if "?documentId=" in rel_path:
+                coll, doc_id = rel_path.split("?documentId=", 1)
+                doc_path = f"{coll}/{doc_id}"
+                if doc_path in docs:
+                    return 409, {}
+                docs[doc_path] = payload["fields"]
+                return 200, {"fields": docs[doc_path]}
+            if method == "GET":
+                return (200, {"fields": docs[rel_path]}) if rel_path in docs else (404, {})
+            if method == "PATCH":
+                docs[rel_path] = payload["fields"]
+                return 200, {"fields": docs[rel_path]}
+            return 500, {}
+
+        # 1. Admin via Firestore /users/{uid}.role == 'admin' runs unfiltered list query
+        role_admin_store = FirestoreRestStore(
+            "demo-aranyascan", "aranyascan-db", "t1", {"uid": "role-admin"}
+        )
+        with patch.object(role_admin_store, "_req", side_effect=fake_req):
+            role_admin_store.list()
+            self.assertNotIn("where", queries[-1])
+
+        # 2. Admin via custom claim admin=True writes role='admin' on create and lists unfiltered
+        claim_admin_store = FirestoreRestStore(
+            "demo-aranyascan", "aranyascan-db", "t2", {"uid": "claim-admin", "admin": True}
+        )
+        with patch.object(claim_admin_store, "_req", side_effect=fake_req):
+            claim_admin_store.save_profile("claim-admin", {"name": "Lead Admin"})
+            self.assertEqual(
+                _from_fs_doc({"fields": docs["/users/claim-admin"]})["role"], "admin"
+            )
+            claim_admin_store.list()
+            self.assertNotIn("where", queries[-1])
+
+        # 3. Regular researcher never escalates to admin and strips None on optional non-numeric visit keys
+        res_store = FirestoreRestStore(
+            "demo-aranyascan", "aranyascan-db", "t3", {"uid": "res-1"}
+        )
+        with patch.object(res_store, "_req", side_effect=fake_req):
+            res_store.save_profile("res-1", {"name": "Field User"})
+            self.assertEqual(
+                _from_fs_doc({"fields": docs["/users/res-1"]})["role"], "researcher"
+            )
+            res_store.list()
+            self.assertIn("where", queries[-1])
+            rec_with_nulls = dict(
+                self.record, identificationReason=None, identity=None, hasCloseup=None
+            )
+            meta = validate(rec_with_nulls, self.key)
+            self.assertTrue(res_store.put(self.key, json.dumps(rec_with_nulls).encode(), meta))
+            saved_visit = _from_fs_doc({"fields": docs[f"/visits/{self.key}"]})
+            self.assertNotIn("identificationReason", saved_visit)
+            self.assertNotIn("identity", saved_visit)
+            self.assertNotIn("hasCloseup", saved_visit)
+
 
 if __name__ == "__main__":
     unittest.main()
