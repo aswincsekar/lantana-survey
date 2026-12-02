@@ -39,7 +39,7 @@ rules_version = '2';
 //   - researcherName: string (optional, immutable, size 0..120) - researcher name
 //   - at: int (required, immutable, >= 0) - capture timestamp epoch ms
 //   - phase: string (required, immutable, enum ['Baseline', 'After clearance', 'Regrowth'])
-//   - source: string (required, immutable, enum ['Imported image', 'Camera sweep'])
+//   - source: string (required, immutable, enum ['Imported image', 'Camera sweep', 'Physical map'])
 //   - identity: string (optional, immutable, enum ['likely_lantana', 'closeup_match', 'unidentified'])
 //   - identificationReason: string (optional, immutable, enum ['blur', 'inconsistent', 'no_match'])
 //   - frames: int (required, immutable, 1..1000) - sampled frame count
@@ -153,6 +153,14 @@ service cloud.firestore {
         || (data[field] is number && data[field] >= lo && data[field] <= hi);
     }
 
+    function hasValidCoords(data, requireAccuracy) {
+      let hasLat = ('lat' in data) && data.lat != null;
+      let hasLon = ('lon' in data) && data.lon != null;
+      let hasAcc = ('accuracy' in data) && data.accuracy != null;
+      return (!hasLat && !hasLon)
+        || (hasLat && hasLon && (!requireAccuracy || hasAcc));
+    }
+
     function isValidUser(data) {
       return hasRequiredFields(['uid', 'name', 'provider', 'role', 'createdAt', 'lastLoginAt'])
         && hasOnlyAllowedFields(['uid', 'name', 'email', 'phone', 'provider', 'role', 'createdAt', 'lastLoginAt'])
@@ -177,6 +185,7 @@ service cloud.firestore {
         && isOptionalBoundedNumber(data, 'latestHeight', 0, 100)
         && isOptionalBoundedNumber(data, 'lat', -90, 90)
         && isOptionalBoundedNumber(data, 'lon', -180, 180)
+        && hasValidCoords(data, false)
         && data.visitCount is int && data.visitCount >= 1 && data.visitCount <= 10000
         && data.firstObservedAt is int && data.firstObservedAt >= 0
         && data.updatedAt is int && data.updatedAt >= 0;
@@ -191,7 +200,7 @@ service cloud.firestore {
         && (!('researcherName' in data) || data.researcherName == null || (data.researcherName is string && data.researcherName.size() <= 120))
         && data.at is int && data.at >= 0
         && data.phase in ['Baseline', 'After clearance', 'Regrowth']
-        && data.source in ['Imported image', 'Camera sweep']
+        && data.source in ['Imported image', 'Camera sweep', 'Physical map']
         && (!('identity' in data) || data.identity == null || data.identity in ['likely_lantana', 'closeup_match', 'unidentified'])
         && (!('identificationReason' in data) || data.identificationReason == null || data.identificationReason in ['blur', 'inconsistent', 'no_match'])
         && data.frames is int && data.frames >= 1 && data.frames <= 1000
@@ -202,6 +211,7 @@ service cloud.firestore {
         && isOptionalBoundedNumber(data, 'lat', -90, 90)
         && isOptionalBoundedNumber(data, 'lon', -180, 180)
         && isOptionalBoundedNumber(data, 'accuracy', 0, 1000000)
+        && hasValidCoords(data, true)
         && isOptionalBoundedNumber(data, 'heading', 0, 360)
         && (!('hasCloseup' in data) || data.hasCloseup == null || data.hasCloseup is bool);
     }
@@ -235,7 +245,7 @@ service cloud.firestore {
 
     match /patches/{patchId} {
       allow get: if isAuthenticated()
-        && (resource.data.ownerId == request.auth.uid || isAdmin());
+        && ((resource != null && resource.data.get('ownerId', '') == request.auth.uid) || isAdmin());
       allow list: if isAuthenticated()
         && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isAuthenticated()
@@ -255,7 +265,7 @@ service cloud.firestore {
 
     match /visits/{visitId} {
       allow get: if isAuthenticated()
-        && (resource.data.ownerId == request.auth.uid || isAdmin());
+        && ((resource != null && resource.data.get('ownerId', '') == request.auth.uid) || isAdmin());
       allow list: if isAuthenticated()
         && (resource.data.ownerId == request.auth.uid || isAdmin());
       allow create: if isAuthenticated()
@@ -270,7 +280,7 @@ service cloud.firestore {
 
     match /visit_media/{visitId} {
       allow get: if isAuthenticated()
-        && (resource.data.ownerId == request.auth.uid || isAdmin());
+        && ((resource != null && resource.data.get('ownerId', '') == request.auth.uid) || isAdmin());
       allow list: if false;
       allow create: if isAuthenticated()
         && isValidVisitMedia(request.resource.data)

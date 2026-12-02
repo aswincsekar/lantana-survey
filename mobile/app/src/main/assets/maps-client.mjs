@@ -525,3 +525,185 @@ export async function createPatchMapController(options) {
     destroy,
   };
 }
+
+export async function createPhysicalMapAligner(options) {
+  const {
+    container,
+    apiKey,
+    mapId,
+    initialCenter,
+    initialZoom,
+    mapTypeId,
+    onMapClick,
+    onAuthError,
+  } = options;
+
+  registerAuthFailureHandler(onAuthError);
+  const { mapsLib, markerLib, coreLib } = await loadMapsLibraries(apiKey);
+  const { Map: GoogleMap, Polygon } = mapsLib;
+  const { AdvancedMarkerElement, PinElement } = markerLib;
+  const { LatLngBounds } = coreLib;
+
+  if (!container.style.height) {
+    container.style.height = "340px";
+  }
+
+  const map = new GoogleMap(container, {
+    center: initialCenter || { lat: 12.9716, lng: 77.5946 },
+    zoom: initialZoom || 14,
+    mapId: mapId || "DEMO_MAP_ID",
+    mapTypeId: mapTypeId || "hybrid",
+    gestureHandling: "greedy",
+    mapTypeControl: false,
+    streetViewControl: false,
+    fullscreenControl: false,
+    zoomControl: window.innerWidth >= 720,
+    rotateControl: false,
+    internalUsageAttributionIds: ["cloud_express_gmp"],
+  });
+
+  let gcpMarkers = [];
+  let spotMarkers = [];
+  let footprintPoly = null;
+  let destroyed = false;
+
+  function safeDetach(overlay) {
+    if (!overlay) return;
+    try {
+      if ("map" in overlay && typeof overlay.setMap !== "function") {
+        overlay.map = null;
+      } else if (typeof overlay.setMap === "function") {
+        overlay.setMap(null);
+      }
+    } catch (_) {}
+  }
+
+  map.addListener("click", (event) => {
+    if (destroyed || !event || !event.latLng || typeof onMapClick !== "function") return;
+    const lat = event.latLng.lat();
+    const lng = event.latLng.lng();
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      onMapClick({ lat, lng });
+    }
+  });
+
+  function setControlPoints(points) {
+    if (destroyed) return;
+    for (const m of gcpMarkers) safeDetach(m);
+    gcpMarkers = [];
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      if (!pt || pt.lat == null || pt.lng == null) continue;
+      const label = String.fromCharCode(65 + (i % 26));
+      const pin = new PinElement({
+        background: "#b3261e",
+        borderColor: "#ffffff",
+        glyphColor: "#ffffff",
+        glyphText: label,
+        scale: 1.05,
+      });
+      const marker = new AdvancedMarkerElement({
+        map,
+        position: { lat: Number(pt.lat), lng: Number(pt.lng) },
+        title: "Reference point " + label,
+        content: pin,
+        gmpClickable: false,
+        zIndex: 120,
+      });
+      gcpMarkers.push(marker);
+    }
+  }
+
+  function setFootprint(corners) {
+    if (destroyed) return;
+    if (footprintPoly) {
+      safeDetach(footprintPoly);
+      footprintPoly = null;
+    }
+    if (!Array.isArray(corners) || corners.length < 3) return;
+    footprintPoly = new Polygon({
+      map,
+      paths: corners.map((c) => ({ lat: Number(c.lat), lng: Number(c.lng) })),
+      strokeColor: "#0b57d0",
+      strokeOpacity: 0.9,
+      strokeWeight: 2,
+      fillColor: "#0b57d0",
+      fillOpacity: 0.12,
+      clickable: false,
+    });
+  }
+
+  function setPreviewSpots(spots) {
+    if (destroyed) return;
+    for (const m of spotMarkers) safeDetach(m);
+    spotMarkers = [];
+    for (let i = 0; i < spots.length; i++) {
+      const s = spots[i];
+      if (!s || s.lat == null || s.lng == null) continue;
+      const pin = new PinElement({
+        background: "#146c2e",
+        borderColor: "#ffffff",
+        glyphColor: "#ffffff",
+        glyphText: String(i + 1),
+        scale: 0.95,
+      });
+      const marker = new AdvancedMarkerElement({
+        map,
+        position: { lat: Number(s.lat), lng: Number(s.lng) },
+        title: "Lantana #" + (i + 1),
+        content: pin,
+        gmpClickable: false,
+        zIndex: 150,
+      });
+      spotMarkers.push(marker);
+    }
+  }
+
+  function fitAll(points) {
+    if (destroyed || !Array.isArray(points) || !points.length) return;
+    if (points.length === 1) {
+      map.panTo({ lat: Number(points[0].lat), lng: Number(points[0].lng) });
+      if ((map.getZoom() || 14) < 16) map.setZoom(16);
+      return;
+    }
+    const b = new LatLngBounds();
+    for (const p of points) {
+      if (p && p.lat != null && p.lng != null) {
+        b.extend({ lat: Number(p.lat), lng: Number(p.lng) });
+      }
+    }
+    map.fitBounds(b, 48);
+  }
+
+  function panTo(center, zoom) {
+    if (destroyed || !center || center.lat == null || center.lng == null) return;
+    map.panTo({ lat: Number(center.lat), lng: Number(center.lng) });
+    if (zoom != null) map.setZoom(zoom);
+  }
+
+  function setMapType(typeId) {
+    if (destroyed) return;
+    map.setMapTypeId(typeId);
+  }
+
+  function destroy() {
+    destroyed = true;
+    for (const m of gcpMarkers) safeDetach(m);
+    for (const m of spotMarkers) safeDetach(m);
+    gcpMarkers = [];
+    spotMarkers = [];
+    safeDetach(footprintPoly);
+    footprintPoly = null;
+  }
+
+  return {
+    map,
+    setControlPoints,
+    setFootprint,
+    setPreviewSpots,
+    fitAll,
+    panTo,
+    setMapType,
+    destroy,
+  };
+}

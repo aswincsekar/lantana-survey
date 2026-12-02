@@ -253,7 +253,7 @@ def validate(v, key):
     ):
         raise ValueError("invalid patch or phase")
     if (
-        v["source"] not in ("Imported image", "Camera sweep")
+        v["source"] not in ("Imported image", "Camera sweep", "Physical map")
         or type(v["frames"]) is not int
         or v["frames"] < 1
         or type(v["review"]) is not bool
@@ -274,9 +274,9 @@ def validate(v, key):
         val = v.get(name)
         if val is None and name != "cover":
             continue
-        if val is None and name == "cover" and v.get("identity") in (
-            "unidentified",
-            "closeup_match",
+        if val is None and name == "cover" and (
+            v.get("identity") in ("unidentified", "closeup_match")
+            or v.get("source") == "Physical map"
         ):
             continue
         if (

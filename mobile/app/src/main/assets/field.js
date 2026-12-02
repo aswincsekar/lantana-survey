@@ -58,6 +58,7 @@ function rerenderCurrentPage() {
   if (currentPage === "auth") authScreen();
   else if (currentPage === "journal") home();
   else if (currentPage === "map") map();
+  else if (currentPage === "physmap") physicalMapImport();
   else if (currentPage === "settings") settings();
   else if (currentPage === "detail" && current) detail(current);
 }
@@ -273,6 +274,9 @@ function page(name) {
   if (currentPage === "map" && name !== "map") {
     cleanupPatchMap();
   }
+  if (currentPage === "physmap" && name !== "physmap") {
+    cleanupPhysicalMap();
+  }
   if (name !== "settings") {
     editingProfile = false;
     profileSaving = false;
@@ -352,6 +356,7 @@ async function api(path, method, payload) {
     );
   }
   if (!r.ok) throw Error("Could not read dashboard (" + r.status + ").");
+  if (r.status === 204) return null;
   return r.json();
 }
 function formatFirestoreError(error, operationType, path) {
@@ -2001,7 +2006,9 @@ async function detail(id) {
 
     const view = photo(
       v.photo,
-      v.cover == null || v.photoCheck ? null : v.mask,
+      (v.cover == null && v.source !== "Physical map") || v.photoCheck
+        ? null
+        : v.mask,
     );
     main.append(view, photoControls(v, view));
 
@@ -2998,13 +3005,21 @@ async function map() {
   /* Compact Single-Row Header */
   const head = el("div", undefined, "map-head");
   head.append(el("h1", t("map_title")));
+  const headRight = el("div", undefined, "map-head-actions");
+  button(
+    headRight,
+    t("btn_import_physical_map"),
+    () => physicalMapImport(),
+    "m3-btn-tonal map-import-btn",
+  );
   const radiusPill = el(
     "button",
     mapTypeLabel(activeMapType) + " · " + patchMatchRadiusM + " m",
     "map-radius-pill",
   );
   radiusPill.type = "button";
-  head.append(radiusPill);
+  headRight.append(radiusPill);
+  head.append(headRight);
   main.append(head);
 
   const alertSlot = el("div");
@@ -3226,6 +3241,1167 @@ async function map() {
   }
 }
 
+/* ==========================================================================
+   PHYSICAL MAP IMPORT & GEOREFERENCING (2-PT HELMERT / 3+ PT AFFINE)
+   ========================================================================== */
+
+let pmImage = null,
+  pmImageDataUrl = "",
+  pmImageName = "",
+  pmGcps = [],
+  pmSpots = [],
+  pmMode = "align",
+  pmStage = "Baseline",
+  pmCoverInput = "",
+  pmAligner = null,
+  pmMapType = "hybrid",
+  pmMapError = "",
+  pmImporting = false,
+  pmUiRefs = null;
+
+function cleanupPhysicalMap() {
+  if (pmAligner) {
+    try {
+      pmAligner.destroy();
+    } catch (_) {}
+    pmAligner = null;
+  }
+  pmUiRefs = null;
+}
+
+window.addEventListener(
+  "resize",
+  () => {
+    if (currentPage === "physmap" && pmImage) drawPhysicalMapCanvas();
+  },
+  { passive: true },
+);
+
+function resetPhysicalMapState() {
+  cleanupPhysicalMap();
+  pmImage = null;
+  pmImageDataUrl = "";
+  pmImageName = "";
+  pmGcps = [];
+  pmSpots = [];
+  pmMode = "align";
+  pmImporting = false;
+  pmMapError = "";
+}
+
+function generateUuid() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return (
+    hex.slice(0, 8) +
+    "-" +
+    hex.slice(8, 12) +
+    "-" +
+    hex.slice(12, 16) +
+    "-" +
+    hex.slice(16, 20) +
+    "-" +
+    hex.slice(20)
+  );
+}
+
+function solve3x3(mat, rhs) {
+  const a = [
+    [mat[0][0], mat[0][1], mat[0][2], rhs[0]],
+    [mat[1][0], mat[1][1], mat[1][2], rhs[1]],
+    [mat[2][0], mat[2][1], mat[2][2], rhs[2]],
+  ];
+  for (let col = 0; col < 3; col++) {
+    let pivot = col;
+    for (let row = col + 1; row < 3; row++) {
+      if (Math.abs(a[row][col]) > Math.abs(a[pivot][col])) pivot = row;
+    }
+    if (Math.abs(a[pivot][col]) < 1e-10) return null;
+    if (pivot !== col) {
+      const tmp = a[col];
+      a[col] = a[pivot];
+      a[pivot] = tmp;
+    }
+    const div = a[col][col];
+    for (let j = col; j < 4; j++) a[col][j] /= div;
+    for (let row = 0; row < 3; row++) {
+      if (row === col) continue;
+      const factor = a[row][col];
+      for (let j = col; j < 4; j++) a[row][j] -= factor * a[col][j];
+    }
+  }
+  const sol = [a[0][3], a[1][3], a[2][3]];
+  if (!sol.every((v) => Number.isFinite(v))) return null;
+  return sol;
+}
+
+function computePhysicalMapTransform(gcps) {
+  const valid = (gcps || []).filter(
+    (g) =>
+      g &&
+      g.imgX != null &&
+      g.imgY != null &&
+      g.lat != null &&
+      g.lng != null &&
+      Number.isFinite(g.imgX) &&
+      Number.isFinite(g.imgY) &&
+      Number.isFinite(g.lat) &&
+      Number.isFinite(g.lng),
+  );
+  if (valid.length < 2) return null;
+
+  let lat0 = 0,
+    lng0 = 0;
+  for (const p of valid) {
+    lat0 += p.lat;
+    lng0 += p.lng;
+  }
+  lat0 /= valid.length;
+  lng0 /= valid.length;
+
+  const mPerLat = 111320;
+  const mPerLng = Math.max(1000, 111320 * Math.cos((lat0 * Math.PI) / 180));
+  const local = valid.map((p) => ({
+    x: p.imgX,
+    y: p.imgY,
+    E: (p.lng - lng0) * mPerLng,
+    N: (p.lat - lat0) * mPerLat,
+  }));
+
+  /* 3+ points: least-squares 2D affine transform */
+  if (local.length >= 3) {
+    const M = [
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+    ];
+    const rhsE = [0, 0, 0];
+    const rhsN = [0, 0, 0];
+    for (const p of local) {
+      const r = [1, p.x, p.y];
+      for (let i = 0; i < 3; i++) {
+        rhsE[i] += r[i] * p.E;
+        rhsN[i] += r[i] * p.N;
+        for (let j = 0; j < 3; j++) M[i][j] += r[i] * r[j];
+      }
+    }
+    const cE = solve3x3(M, rhsE);
+    const cN = solve3x3(M, rhsN);
+    if (cE && cN) {
+      let errSq = 0;
+      for (const p of local) {
+        const predE = cE[0] + cE[1] * p.x + cE[2] * p.y;
+        const predN = cN[0] + cN[1] * p.x + cN[2] * p.y;
+        errSq += (predE - p.E) * (predE - p.E) + (predN - p.N) * (predN - p.N);
+      }
+      const rmsM = Math.sqrt(errSq / local.length);
+      return {
+        mode: "affine",
+        count: local.length,
+        rmsM,
+        pixelToLatLng(px, py) {
+          const E = cE[0] + cE[1] * px + cE[2] * py;
+          const N = cN[0] + cN[1] * px + cN[2] * py;
+          const lat = lat0 + N / mPerLat;
+          const lng = lng0 + E / mPerLng;
+          if (
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lng) ||
+            lat < -90 ||
+            lat > 90 ||
+            lng < -180 ||
+            lng > 180
+          ) {
+            return null;
+          }
+          return { lat, lng };
+        },
+      };
+    }
+  }
+
+  /* 2-point (or collinear fallback): right-handed conformal Helmert similarity */
+  let p1 = local[0],
+    p2 = local[1],
+    bestD2 = 0;
+  for (let i = 0; i < local.length; i++) {
+    for (let j = i + 1; j < local.length; j++) {
+      const dx = local[j].x - local[i].x;
+      const dy = local[j].y - local[i].y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > bestD2) {
+        bestD2 = d2;
+        p1 = local[i];
+        p2 = local[j];
+      }
+    }
+  }
+  if (bestD2 < 1) return null;
+
+  /* Convert image coordinates (x right, y down) to right-handed (u = x, v = -y) */
+  const u1 = p1.x,
+    v1 = -p1.y;
+  const u2 = p2.x,
+    v2 = -p2.y;
+  const du = u2 - u1,
+    dv = v2 - v1;
+  const dE = p2.E - p1.E,
+    dN = p2.N - p1.N;
+  const denom = du * du + dv * dv;
+  if (denom < 1) return null;
+
+  const a = (dE * du + dN * dv) / denom;
+  const b = (dN * du - dE * dv) / denom;
+  const tx = p1.E - (a * u1 - b * v1);
+  const ty = p1.N - (b * u1 + a * v1);
+
+  let errSq = 0;
+  for (const p of local) {
+    const u = p.x,
+      v = -p.y;
+    const predE = a * u - b * v + tx;
+    const predN = b * u + a * v + ty;
+    errSq += (predE - p.E) * (predE - p.E) + (predN - p.N) * (predN - p.N);
+  }
+  const rmsM = Math.sqrt(errSq / local.length);
+
+  return {
+    mode: "similarity",
+    count: local.length,
+    rmsM,
+    pixelToLatLng(px, py) {
+      const u = px,
+        v = -py;
+      const E = a * u - b * v + tx;
+      const N = b * u + a * v + ty;
+      const lat = lat0 + N / mPerLat;
+      const lng = lng0 + E / mPerLng;
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng) ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180
+      ) {
+        return null;
+      }
+      return { lat, lng };
+    },
+  };
+}
+
+function autoDetectMapMarks(img, colorMode) {
+  if (!img || !img.naturalWidth || !img.naturalHeight) return [];
+  const maxDim = 440;
+  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(16, Math.round(img.naturalWidth * scale));
+  const h = Math.max(16, Math.round(img.naturalHeight * scale));
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const data = ctx.getImageData(0, 0, w, h).data;
+
+  const mask = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const r = data[i * 4],
+      g = data[i * 4 + 1],
+      b = data[i * 4 + 2];
+    if (colorMode === "green") {
+      if (g >= 105 && g - r >= 32 && g - b >= 24 && r < 185) mask[i] = 1;
+    } else {
+      const isRedOrange = r >= 135 && r - g >= 48 && r - b >= 42;
+      const isMagentaPink = r >= 165 && b >= 100 && r - g >= 55 && b - g >= 30;
+      if (isRedOrange || isMagentaPink) mask[i] = 1;
+    }
+  }
+
+  const visited = new Uint8Array(w * h);
+  const maxArea = Math.max(1600, Math.round(w * h * 0.025));
+  const rawBlobs = [];
+  const queue = new Int32Array(w * h);
+
+  for (let idx = 0; idx < w * h; idx++) {
+    if (!mask[idx] || visited[idx]) continue;
+    let head = 0,
+      tail = 0;
+    queue[tail++] = idx;
+    visited[idx] = 1;
+    let count = 0,
+      sumX = 0,
+      sumY = 0,
+      minX = w,
+      maxX = 0,
+      minY = h,
+      maxY = 0;
+    while (head < tail) {
+      const cur = queue[head++];
+      const x = cur % w;
+      const y = (cur - x) / w;
+      count++;
+      sumX += x;
+      sumY += y;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          if (nx < 0 || nx >= w) continue;
+          const nIdx = ny * w + nx;
+          if (mask[nIdx] && !visited[nIdx]) {
+            visited[nIdx] = 1;
+            queue[tail++] = nIdx;
+          }
+        }
+      }
+    }
+    if (count < 5 || count > maxArea) continue;
+    const bw = maxX - minX + 1;
+    const bh = maxY - minY + 1;
+    const aspect = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
+    if (aspect > 4.5) continue;
+    rawBlobs.push({ cx: sumX / count, cy: sumY / count, area: count });
+  }
+
+  rawBlobs.sort((a, b) => b.area - a.area);
+  const merged = [];
+  const mergeDistSq = 14 * 14;
+  for (const blob of rawBlobs) {
+    let found = null;
+    for (const m of merged) {
+      const dx = blob.cx - m.cx;
+      const dy = blob.cy - m.cy;
+      if (dx * dx + dy * dy <= mergeDistSq) {
+        found = m;
+        break;
+      }
+    }
+    if (found) {
+      const total = found.area + blob.area;
+      found.cx = (found.cx * found.area + blob.cx * blob.area) / total;
+      found.cy = (found.cy * found.area + blob.cy * blob.area) / total;
+      found.area = total;
+    } else {
+      merged.push({ ...blob });
+    }
+  }
+
+  merged.sort((a, b) => a.cy - b.cy || a.cx - b.cx);
+  return merged.slice(0, 40).map((m) => ({
+    imgX: m.cx / scale,
+    imgY: m.cy / scale,
+  }));
+}
+
+function buildPhysicalMapVisitMedia(img, spot) {
+  const outSize = 480;
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  const cropSide = Math.max(
+    140,
+    Math.min(Math.round(Math.min(nw, nh) * 0.36), Math.min(nw, nh), 640),
+  );
+  const sx = Math.max(0, Math.min(nw - cropSide, Math.round(spot.imgX - cropSide / 2)));
+  const sy = Math.max(0, Math.min(nh - cropSide, Math.round(spot.imgY - cropSide / 2)));
+
+  const photoCanvas = document.createElement("canvas");
+  photoCanvas.width = outSize;
+  photoCanvas.height = outSize;
+  const pCtx = photoCanvas.getContext("2d");
+  pCtx.fillStyle = "#ffffff";
+  pCtx.fillRect(0, 0, outSize, outSize);
+  pCtx.drawImage(img, sx, sy, cropSide, cropSide, 0, 0, outSize, outSize);
+  const photoB64 = photoCanvas.toDataURL("image/jpeg", 0.84).split(",")[1] || "";
+
+  const px = ((spot.imgX - sx) / cropSide) * outSize;
+  const py = ((spot.imgY - sy) / cropSide) * outSize;
+
+  const maskCanvas = document.createElement("canvas");
+  maskCanvas.width = outSize;
+  maskCanvas.height = outSize;
+  const mCtx = maskCanvas.getContext("2d");
+  mCtx.clearRect(0, 0, outSize, outSize);
+  mCtx.beginPath();
+  mCtx.arc(px, py, 32, 0, Math.PI * 2);
+  mCtx.fillStyle = "rgba(20, 108, 46, 0.34)";
+  mCtx.fill();
+  mCtx.lineWidth = 5;
+  mCtx.strokeStyle = "rgba(20, 108, 46, 0.92)";
+  mCtx.stroke();
+  mCtx.beginPath();
+  mCtx.arc(px, py, 7, 0, Math.PI * 2);
+  mCtx.fillStyle = "#146c2e";
+  mCtx.fill();
+  const maskB64 = maskCanvas.toDataURL("image/png").split(",")[1] || "";
+
+  return { photo: photoB64, mask: maskB64 };
+}
+
+function loadPhysicalMapDataUrl(dataUrl, labelName) {
+  if (!dataUrl) return;
+  const img = new Image();
+  img.onload = () => {
+    pmImage = img;
+    pmImageDataUrl = dataUrl;
+    pmImageName = labelName || "";
+    pmGcps = [];
+    pmSpots = [];
+    pmMode = "align";
+    pmImporting = false;
+    if (currentPage === "physmap") physicalMapImport();
+  };
+  img.onerror = () => {
+    notice("Unable to load selected map image.");
+  };
+  img.src = dataUrl;
+}
+
+function onPhysicalMapPicked(dataUrl) {
+  loadPhysicalMapDataUrl(dataUrl, "");
+}
+
+function onNativeMapImportsSaved(count) {
+  pmImporting = false;
+  if (count > 0) {
+    notice(t("pm_imported_done", { n: count }));
+    resetPhysicalMapState();
+    map();
+  } else {
+    notice("Unable to save imported physical map locations.");
+    if (currentPage === "physmap") refreshPhysicalMapUi();
+  }
+}
+
+function findOwnedMatchingPatch(lat, lng, radiusM) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const p of currentPatchSummaries) {
+    if (p.lat == null || p.lon == null) continue;
+    /* On Web Firestore, only append to an existing patch owned by the caller */
+    if (!phone && authUser && p.latestVisit && p.latestVisit.ownerId) {
+      if (p.latestVisit.ownerId !== authUser.uid) continue;
+    }
+    const d = haversineMeters(lat, lng, p.lat, p.lon);
+    if (d <= radiusM && d < bestDist) {
+      bestDist = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+function drawPhysicalMapCanvas() {
+  if (!pmUiRefs || !pmUiRefs.canvas || !pmImage) return;
+  const canvas = pmUiRefs.canvas;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const maxW = Math.max(260, canvas.parentElement ? canvas.parentElement.clientWidth - 2 : 520);
+  const aspect = pmImage.naturalHeight / Math.max(1, pmImage.naturalWidth);
+  const cssW = maxW;
+  const cssH = Math.max(220, Math.min(520, Math.round(cssW * aspect)));
+  const drawW = Math.min(cssW, cssH / Math.max(0.01, aspect));
+  const drawH = drawW * aspect;
+
+  canvas.style.width = Math.round(drawW) + "px";
+  canvas.style.height = Math.round(drawH) + "px";
+  canvas.width = Math.max(1, Math.round(drawW * dpr));
+  canvas.height = Math.max(1, Math.round(drawH * dpr));
+
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, drawW, drawH);
+  ctx.drawImage(pmImage, 0, 0, drawW, drawH);
+
+  const sx = drawW / pmImage.naturalWidth;
+  const sy = drawH / pmImage.naturalHeight;
+
+  /* Draw Lantana spots (green numbered markers) */
+  for (let i = 0; i < pmSpots.length; i++) {
+    const s = pmSpots[i];
+    const x = s.imgX * sx;
+    const y = s.imgY * sy;
+    ctx.beginPath();
+    ctx.arc(x, y, 12, 0, Math.PI * 2);
+    ctx.fillStyle = "#146c2e";
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "600 11px 'Google Sans', Roboto, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(i + 1), x, y + 0.5);
+  }
+
+  /* Draw Landmark GCPs (red lettered badges A, B, C...) */
+  for (let i = 0; i < pmGcps.length; i++) {
+    const g = pmGcps[i];
+    const x = g.imgX * sx;
+    const y = g.imgY * sy;
+    const pending = g.lat == null || g.lng == null;
+    const lbl = String.fromCharCode(65 + (i % 26));
+
+    ctx.beginPath();
+    ctx.arc(x, y, 13, 0, Math.PI * 2);
+    ctx.fillStyle = pending ? "#0b57d0" : "#b3261e";
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+
+    if (pending) {
+      ctx.beginPath();
+      ctx.arc(x, y, 18, 0, Math.PI * 2);
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#0b57d0";
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "700 12px 'Google Sans', Roboto, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(lbl, x, y + 0.5);
+  }
+}
+
+function refreshPhysicalMapUi() {
+  if (!pmUiRefs || currentPage !== "physmap") return;
+  const {
+    alignBtn,
+    markBtn,
+    statusChip,
+    banner,
+    detectActions,
+    spotList,
+    importBtn,
+    mapErrorSlot,
+  } = pmUiRefs;
+
+  const transform = computePhysicalMapTransform(pmGcps);
+  const completedGcps = pmGcps.filter((g) => g.lat != null && g.lng != null);
+  const pendingGcpIdx = pmGcps.findIndex((g) => g.lat == null || g.lng == null);
+
+  if (pmMode === "mark" && !transform) pmMode = "align";
+
+  alignBtn.textContent = t("pm_mode_align", { n: completedGcps.length });
+  alignBtn.setAttribute("aria-pressed", String(pmMode === "align"));
+  markBtn.textContent = t("pm_mode_mark", { n: pmSpots.length });
+  markBtn.setAttribute("aria-pressed", String(pmMode === "mark"));
+  markBtn.disabled = !transform;
+
+  if (!transform) {
+    statusChip.textContent = t("pm_need_landmarks");
+    statusChip.className = "m3-status-chip chip-possible";
+  } else if (transform.count <= 2) {
+    statusChip.textContent = t("pm_aligned_2pt");
+    statusChip.className = "m3-status-chip chip-matched";
+  } else {
+    statusChip.textContent = t("pm_aligned_rms", {
+      n: transform.count,
+      rms: Math.round(transform.rmsM),
+    });
+    statusChip.className = "m3-status-chip chip-matched";
+  }
+
+  if (pmMode === "mark" && transform) {
+    banner.textContent = t("pm_mark_prompt");
+    banner.className = "pm-banner ready";
+  } else if (pendingGcpIdx >= 0) {
+    const lbl = String.fromCharCode(65 + (pendingGcpIdx % 26));
+    banner.textContent = t("pm_align_prompt_gmap", { label: lbl });
+    banner.className = "pm-banner waiting";
+  } else {
+    const nextLbl = String.fromCharCode(65 + (pmGcps.length % 26));
+    banner.textContent = t("pm_align_prompt_img", { label: nextLbl });
+    banner.className = "pm-banner";
+  }
+
+  detectActions.hidden = !transform;
+
+  drawPhysicalMapCanvas();
+
+  /* Sync Google Maps aligner overlays */
+  const geoSpots = [];
+  if (transform) {
+    for (let i = 0; i < pmSpots.length; i++) {
+      const geo = transform.pixelToLatLng(pmSpots[i].imgX, pmSpots[i].imgY);
+      geoSpots.push(geo ? { ...geo, idx: i } : null);
+    }
+  }
+
+  if (pmAligner && !pmMapError) {
+    pmAligner.setControlPoints(pmGcps);
+    if (transform && pmImage) {
+      const nw = pmImage.naturalWidth,
+        nh = pmImage.naturalHeight;
+      const corners = [
+        transform.pixelToLatLng(0, 0),
+        transform.pixelToLatLng(nw, 0),
+        transform.pixelToLatLng(nw, nh),
+        transform.pixelToLatLng(0, nh),
+      ].filter(Boolean);
+      pmAligner.setFootprint(corners.length === 4 ? corners : []);
+    } else {
+      pmAligner.setFootprint([]);
+    }
+    pmAligner.setPreviewSpots(geoSpots.filter(Boolean));
+  }
+
+  /* Render Google Maps error alert if any */
+  mapErrorSlot.replaceChildren();
+  if (pmMapError) {
+    const box = el("div", undefined, "gm-alert-box");
+    box.setAttribute("role", "alert");
+    box.append(el("strong", t("map_status_title")), el("div", pmMapError));
+    mapErrorSlot.append(box);
+  }
+
+  /* Render Step 3 review list */
+  spotList.replaceChildren();
+  if (!pmSpots.length || !transform) {
+    spotList.append(el("p", t("pm_no_spots"), "empty"));
+  } else {
+    for (let i = 0; i < pmSpots.length; i++) {
+      const geo = geoSpots[i];
+      if (!geo) continue;
+      const matched = findOwnedMatchingPatch(geo.lat, geo.lng, 25);
+      const row = el("div", undefined, "pm-spot-row");
+      row.append(el("span", String(i + 1), "pm-spot-badge"));
+      const copy = el("div", undefined, "pm-spot-copy");
+      copy.append(
+        el("b", geo.lat.toFixed(5) + ", " + geo.lng.toFixed(5)),
+        el(
+          "small",
+          matched
+            ? t("pm_spot_matched", { label: matched.label })
+            : t("pm_spot_new"),
+        ),
+      );
+      const chip = el(
+        "span",
+        matched ? t("map_chip_matched") : t("pm_spot_new"),
+        matched ? "m3-status-chip chip-matched" : "m3-status-chip chip-possible",
+      );
+      const rmBtn = el("button", "×", "m3-btn-text pm-remove-btn");
+      rmBtn.type = "button";
+      rmBtn.setAttribute("aria-label", "Remove location " + (i + 1));
+      rmBtn.onclick = () => {
+        pmSpots.splice(i, 1);
+        refreshPhysicalMapUi();
+      };
+      row.append(copy, chip, rmBtn);
+      spotList.append(row);
+    }
+  }
+
+  const validCount = geoSpots.filter(Boolean).length;
+  importBtn.disabled = pmImporting || !transform || validCount === 0;
+  importBtn.textContent = pmImporting
+    ? t("pm_importing")
+    : validCount === 1
+      ? t("pm_btn_import_one")
+      : t("pm_btn_import_all", { n: validCount });
+}
+
+async function runPhysicalMapBatchImport() {
+  if (pmImporting || !pmImage) return;
+  const transform = computePhysicalMapTransform(pmGcps);
+  if (!transform || !pmSpots.length) return;
+
+  let parsedCover = null;
+  const trimmedCover = String(pmCoverInput || "").trim();
+  if (trimmedCover !== "") {
+    const num = Number(trimmedCover);
+    if (Number.isFinite(num) && num >= 0 && num <= 100) {
+      parsedCover = Math.round(num * 10) / 10;
+    }
+  }
+
+  const accuracyM = Math.max(
+    5,
+    Math.min(Math.round(transform.rmsM > 0 ? Math.max(10, transform.rmsM) : 15), 500),
+  );
+  const nowBase = Date.now();
+  const payload = [];
+
+  for (let i = 0; i < pmSpots.length && i < 100; i++) {
+    const spot = pmSpots[i];
+    const geo = transform.pixelToLatLng(spot.imgX, spot.imgY);
+    if (!geo) continue;
+    const matched = findOwnedMatchingPatch(geo.lat, geo.lng, 25);
+    const patchId = matched ? matched.patch : generateUuid();
+    const visitId = generateUuid();
+    const media = buildPhysicalMapVisitMedia(pmImage, spot);
+    if (!media.photo || !media.mask) continue;
+
+    const item = {
+      id: visitId,
+      patch: patchId,
+      at: nowBase + i,
+      phase: pmStage,
+      source: "Physical map",
+      identity: "likely_lantana",
+      frames: 1,
+      model: "physical-map-georef-v1",
+      review: true,
+      lat: Number(geo.lat.toFixed(7)),
+      lon: Number(geo.lng.toFixed(7)),
+      accuracy: accuracyM,
+      photo: media.photo,
+      mask: media.mask,
+    };
+    if (parsedCover !== null) item.cover = parsedCover;
+    payload.push(item);
+  }
+
+  if (!payload.length) return;
+  pmImporting = true;
+  refreshPhysicalMapUi();
+
+  if (phone && typeof Field.saveMapImports === "function") {
+    Field.saveMapImports(JSON.stringify(payload));
+    return;
+  }
+
+  let saved = 0;
+  let lastError = "";
+  for (const item of payload) {
+    try {
+      await api("/visits/" + item.id, "PUT", item);
+      saved++;
+    } catch (err) {
+      lastError = (err && err.message) || "Upload failed";
+    }
+  }
+
+  pmImporting = false;
+  if (saved > 0) {
+    notice(t("pm_imported_done", { n: saved }));
+    resetPhysicalMapState();
+    map();
+  } else {
+    notice(lastError || "Unable to import locations.");
+    refreshPhysicalMapUi();
+  }
+}
+
+async function physicalMapImport() {
+  if (!isLoggedIn()) {
+    authScreen();
+    return;
+  }
+  cleanupPhysicalMap();
+  page("physmap");
+  pmMapError = "";
+
+  const backBar = el("div", undefined, "breadcrumb-bar");
+  button(backBar, t("back_to_map"), () => map(), "btn-ghost");
+  main.append(backBar);
+
+  main.append(el("h1", t("pm_title")), el("p", t("pm_subtitle"), "sub"));
+
+  /* Step 1: Select or replace the paper map image */
+  const step1 = el("section", undefined, "m3-tonal-section");
+  const step1Head = el("div", undefined, "pm-step-head");
+  step1Head.append(el("h3", t("pm_step1_title")));
+  const fileInput = el("input");
+  fileInput.type = "file";
+  fileInput.accept = "image/*";
+  fileInput.hidden = true;
+  fileInput.onchange = () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        loadPhysicalMapDataUrl(reader.result, file.name);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+  button(
+    step1Head,
+    pmImage ? t("pm_replace_image") : t("pm_choose_image"),
+    () => {
+      if (phone && typeof Field.pickPhysicalMap === "function") {
+        Field.pickPhysicalMap();
+      } else {
+        fileInput.click();
+      }
+    },
+    pmImage ? "m3-btn-tonal" : "m3-btn-filled",
+  );
+  step1.append(step1Head, fileInput);
+  if (pmImage) {
+    const info =
+      (pmImageName ? pmImageName + " · " : "") +
+      pmImage.naturalWidth +
+      "×" +
+      pmImage.naturalHeight +
+      " px";
+    step1.append(el("small", info));
+  } else {
+    step1.append(el("p", t("pm_no_image_hint"), "sub"));
+  }
+  main.append(step1);
+
+  if (!pmImage) {
+    /* Preload existing patches in the background so matching is instant once image loads */
+    try {
+      const all = await list();
+      records = all;
+      currentPatchSummaries = summarizePatches(records);
+    } catch (_) {}
+    return;
+  }
+
+  /* Step 2: Interactive Georeferencing & Lantana Spot Marking */
+  const step2 = el("section", undefined, "m3-tonal-section pm-step2");
+  const modeBar = el("div", undefined, "pm-mode-bar");
+  const modeGroup = el("div", undefined, "pm-mode-group");
+  const alignBtn = el("button", "", "m3-filter-chip");
+  alignBtn.type = "button";
+  alignBtn.onclick = () => {
+    pmMode = "align";
+    refreshPhysicalMapUi();
+  };
+  const markBtn = el("button", "", "m3-filter-chip");
+  markBtn.type = "button";
+  markBtn.onclick = () => {
+    if (!computePhysicalMapTransform(pmGcps)) return;
+    pmMode = "mark";
+    refreshPhysicalMapUi();
+  };
+  modeGroup.append(alignBtn, markBtn);
+
+  const statusChip = el("span", "", "m3-status-chip");
+  modeBar.append(modeGroup, statusChip);
+
+  const banner = el("div", "", "pm-banner");
+  banner.setAttribute("role", "status");
+
+  const toolRow = el("div", undefined, "pm-tool-row");
+  button(
+    toolRow,
+    t("pm_btn_undo"),
+    () => {
+      if (pmMode === "mark" && pmSpots.length) {
+        pmSpots.pop();
+      } else if (pmGcps.length) {
+        pmGcps.pop();
+      }
+      refreshPhysicalMapUi();
+    },
+    "m3-btn-tonal pm-mini-btn",
+  );
+  button(
+    toolRow,
+    t("pm_btn_clear_align"),
+    () => {
+      pmGcps = [];
+      pmMode = "align";
+      refreshPhysicalMapUi();
+    },
+    "m3-btn-text pm-mini-btn",
+  );
+  button(
+    toolRow,
+    t("pm_btn_my_gps"),
+    () => {
+      if (livePosition && pmAligner) {
+        pmAligner.panTo({ lat: livePosition.lat, lng: livePosition.lng }, 16);
+        return;
+      }
+      if (navigator.geolocation && !phone) {
+        navigator.geolocation.getCurrentPosition(
+          (p) => {
+            livePosition = {
+              lat: p.coords.latitude,
+              lng: p.coords.longitude,
+              accuracy: p.coords.accuracy,
+              provider: "Browser GPS",
+              timestamp: p.timestamp,
+            };
+            if (pmAligner) {
+              pmAligner.panTo({ lat: livePosition.lat, lng: livePosition.lng }, 16);
+            }
+          },
+          () => notice("Unable to fetch current GPS location."),
+          { enableHighAccuracy: true, timeout: 10000 },
+        );
+      } else if (phone && typeof Field.currentPosition === "function") {
+        try {
+          const cur = JSON.parse(Field.currentPosition());
+          if (cur && cur.lat != null && cur.lng != null && pmAligner) {
+            pmAligner.panTo({ lat: Number(cur.lat), lng: Number(cur.lng) }, 16);
+          }
+        } catch (_) {}
+      }
+    },
+    "m3-btn-text pm-mini-btn",
+  );
+
+  const detectActions = el("div", undefined, "pm-tool-row");
+  detectActions.hidden = true;
+  button(
+    detectActions,
+    t("pm_btn_detect_red"),
+    () => {
+      const found = autoDetectMapMarks(pmImage, "red");
+      if (found.length) {
+        pmSpots = found;
+        pmMode = "mark";
+        notice(t("pm_detect_found", { n: found.length }));
+      } else {
+        notice(t("pm_detect_none", { color: "red" }));
+      }
+      refreshPhysicalMapUi();
+    },
+    "m3-btn-tonal pm-mini-btn",
+  );
+  button(
+    detectActions,
+    t("pm_btn_detect_green"),
+    () => {
+      const found = autoDetectMapMarks(pmImage, "green");
+      if (found.length) {
+        pmSpots = found;
+        pmMode = "mark";
+        notice(t("pm_detect_found", { n: found.length }));
+      } else {
+        notice(t("pm_detect_none", { color: "green" }));
+      }
+      refreshPhysicalMapUi();
+    },
+    "m3-btn-tonal pm-mini-btn",
+  );
+  button(
+    detectActions,
+    t("pm_btn_clear_spots"),
+    () => {
+      pmSpots = [];
+      refreshPhysicalMapUi();
+    },
+    "m3-btn-text pm-mini-btn",
+  );
+
+  const workspace = el("div", undefined, "pm-workspace");
+
+  /* Left pane: interactive physical map canvas */
+  const paperPane = el("div", undefined, "pm-pane");
+  paperPane.append(el("span", t("pm_paper_pane"), "pm-pane-label"));
+  const canvasWrap = el("div", undefined, "pm-canvas-wrap");
+  const canvas = el("canvas", undefined, "pm-canvas");
+  canvas.onclick = (ev) => {
+    if (!pmImage) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const imgX = ((ev.clientX - rect.left) / rect.width) * pmImage.naturalWidth;
+    const imgY = ((ev.clientY - rect.top) / rect.height) * pmImage.naturalHeight;
+    if (pmMode === "mark" && computePhysicalMapTransform(pmGcps)) {
+      pmSpots.push({ imgX, imgY });
+      refreshPhysicalMapUi();
+      return;
+    }
+    const pendingIdx = pmGcps.findIndex((g) => g.lat == null || g.lng == null);
+    if (pendingIdx >= 0) {
+      pmGcps[pendingIdx].imgX = imgX;
+      pmGcps[pendingIdx].imgY = imgY;
+    } else {
+      pmGcps.push({ imgX, imgY, lat: null, lng: null });
+    }
+    refreshPhysicalMapUi();
+  };
+  canvasWrap.append(canvas);
+  paperPane.append(canvasWrap);
+
+  /* Right pane: Google Maps alignment & live GPS preview */
+  const gmapPane = el("div", undefined, "pm-pane");
+  const gmapHead = el("div", undefined, "pm-pane-head");
+  gmapHead.append(el("span", t("pm_gmap_pane"), "pm-pane-label"));
+  const typeChips = el("div", undefined, "pm-maptype-chips");
+  for (const [id, lbl] of [
+    ["hybrid", t("map_type_hybrid")],
+    ["satellite", t("map_type_satellite")],
+    ["terrain", t("map_type_terrain")],
+    ["roadmap", t("map_type_roadmap")],
+  ]) {
+    const chip = el("button", lbl, "m3-filter-chip pm-type-chip");
+    chip.type = "button";
+    chip.setAttribute("aria-pressed", String(pmMapType === id));
+    chip.onclick = () => {
+      pmMapType = id;
+      for (const s of typeChips.children) s.setAttribute("aria-pressed", String(s === chip));
+      if (pmAligner) pmAligner.setMapType(id);
+    };
+    typeChips.append(chip);
+  }
+  gmapHead.append(typeChips);
+
+  const mapErrorSlot = el("div");
+  const gmapDiv = el("div", undefined, "pm-gmap");
+  gmapPane.append(gmapHead, mapErrorSlot, gmapDiv);
+
+  workspace.append(paperPane, gmapPane);
+  step2.append(modeBar, banner, toolRow, detectActions, workspace);
+  main.append(step2);
+
+  /* Step 3: Stage, optional cover %, spot review & batch import */
+  const step3 = el("section", undefined, "m3-tonal-section");
+  step3.append(el("h3", t("pm_step3_title")));
+
+  const controls = el("div", undefined, "pm-controls-grid");
+  const stageField = el("label", undefined, "pm-field");
+  stageField.append(el("span", t("pm_stage_label")));
+  const stageSel = el("select");
+  for (const s of ["Baseline", "After clearance", "Regrowth"]) {
+    const opt = el("option", tPhase(s));
+    opt.value = s;
+    if (s === pmStage) opt.selected = true;
+    stageSel.append(opt);
+  }
+  stageSel.onchange = () => {
+    pmStage = stageSel.value;
+  };
+  stageField.append(stageSel);
+
+  const coverField = el("label", undefined, "pm-field");
+  coverField.append(el("span", t("pm_cover_label")));
+  const coverInp = el("input");
+  coverInp.type = "number";
+  coverInp.min = "0";
+  coverInp.max = "100";
+  coverInp.step = "1";
+  coverInp.placeholder = "0–100";
+  coverInp.value = pmCoverInput;
+  coverInp.oninput = () => {
+    pmCoverInput = coverInp.value;
+  };
+  coverField.append(coverInp);
+  controls.append(stageField, coverField);
+
+  const spotList = el("div", undefined, "pm-spot-list");
+  const importBar = el("div", undefined, "actions");
+  const importBtn = button(
+    importBar,
+    t("pm_btn_import_all", { n: 0 }),
+    () => runPhysicalMapBatchImport(),
+    "m3-btn-filled",
+  );
+  step3.append(controls, spotList, importBar);
+  main.append(step3);
+
+  pmUiRefs = {
+    canvas,
+    alignBtn,
+    markBtn,
+    statusChip,
+    banner,
+    detectActions,
+    spotList,
+    importBtn,
+    mapErrorSlot,
+  };
+  refreshPhysicalMapUi();
+
+  try {
+    const [allVisits, cfg] = await Promise.all([list(), fetchMapsConfig()]);
+    if (currentPage !== "physmap") return;
+    records = allVisits;
+    currentPatchSummaries = summarizePatches(records);
+
+    if (!cfg || !cfg.apiKey) {
+      pmMapError =
+        "Google Maps is not configured yet (missing GOOGLE_MAPS_CLIENT_KEY in .env).";
+      refreshPhysicalMapUi();
+      return;
+    }
+    if (
+      typeof window.AranyaMaps === "undefined" ||
+      typeof window.AranyaMaps.createPhysicalMapAligner !== "function"
+    ) {
+      pmMapError = "Google Maps aligner bundle (maps-bundle.js) failed to load.";
+      refreshPhysicalMapUi();
+      return;
+    }
+
+    const validGcps = pmGcps.filter((g) => g.lat != null && g.lng != null);
+    const initialCenter = validGcps.length
+      ? { lat: validGcps[0].lat, lng: validGcps[0].lng }
+      : livePosition
+        ? { lat: livePosition.lat, lng: livePosition.lng }
+        : currentPatchSummaries.length
+          ? { lat: currentPatchSummaries[0].lat, lng: currentPatchSummaries[0].lon }
+          : { lat: 12.9716, lng: 77.5946 };
+
+    pmAligner = await window.AranyaMaps.createPhysicalMapAligner({
+      container: gmapDiv,
+      apiKey: cfg.apiKey,
+      mapId: cfg.mapId || "DEMO_MAP_ID",
+      initialCenter,
+      initialZoom: validGcps.length || livePosition || currentPatchSummaries.length ? 15 : 6,
+      mapTypeId: pmMapType,
+      onMapClick: (coords) => {
+        if (currentPage !== "physmap") return;
+        const pendingIdx = pmGcps.findIndex((g) => g.lat == null || g.lng == null);
+        if (pendingIdx < 0) {
+          if (pmMode === "align") {
+            const nextLbl = String.fromCharCode(65 + (pmGcps.length % 26));
+            notice(t("pm_align_prompt_img", { label: nextLbl }));
+          }
+          return;
+        }
+        pmGcps[pendingIdx].lat = coords.lat;
+        pmGcps[pendingIdx].lng = coords.lng;
+        const doneCount = pmGcps.filter((g) => g.lat != null && g.lng != null).length;
+        if (doneCount === 2 && pmMode === "align") {
+          pmMode = "mark";
+        }
+        refreshPhysicalMapUi();
+      },
+      onAuthError: (msg) => {
+        if (pmAligner) {
+          try {
+            pmAligner.destroy();
+          } catch (_) {}
+          pmAligner = null;
+        }
+        pmMapError = msg;
+        refreshPhysicalMapUi();
+      },
+    });
+    if (currentPage !== "physmap") {
+      cleanupPhysicalMap();
+      return;
+    }
+    refreshPhysicalMapUi();
+  } catch (e) {
+    pmMapError =
+      (e && e.message) || "Unable to initialize Google Maps for physical map alignment.";
+    refreshPhysicalMapUi();
+  }
+}
+
 function initialsFor(label) {
   const parts = label.replace(/^\+/, "").trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
@@ -3435,6 +4611,14 @@ function settings() {
     );
     settingsRow(
       listWrap,
+      t("row_import_physical_map"),
+      t("row_import_physical_map_sub"),
+      t("btn_import"),
+      () => physicalMapImport(),
+      "m3-btn-tonal",
+    );
+    settingsRow(
+      listWrap,
       t("row_sync_endpoint"),
       sync.url || "http://localhost:8081",
       t("btn_configure"),
@@ -3463,6 +4647,21 @@ function settings() {
       () => Field.example(),
     );
     main.append(listWrap);
+  } else {
+    const bar = el("div", undefined, "section-bar");
+    bar.append(el("h2", t("section_field_tools")));
+    main.append(bar);
+
+    const webTools = el("div", undefined, "m3-list");
+    settingsRow(
+      webTools,
+      t("row_import_physical_map"),
+      t("row_import_physical_map_sub"),
+      t("btn_import"),
+      () => physicalMapImport(),
+      "m3-btn-tonal",
+    );
+    main.append(webTools);
   }
 
   const acctBarTitle = el("div", undefined, "section-bar");

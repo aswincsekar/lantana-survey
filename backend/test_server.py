@@ -337,6 +337,39 @@ class SurveyRoundTrip(unittest.TestCase):
             self.assertNotIn("identity", saved_visit)
             self.assertNotIn("hasCloseup", saved_visit)
 
+            # 4. Physical map source validates and stores cleanly (with and without optional cover)
+            map_key = str(uuid.uuid4())
+            map_rec = dict(
+                self.record,
+                id=map_key,
+                patch=str(uuid.uuid4()),
+                source="Physical map",
+                model="physical-map-georef-v1",
+                lat=11.9876,
+                lon=76.5432,
+                accuracy=15.0,
+                review=True,
+                identity="likely_lantana",
+                cover=25.0,
+            )
+            map_meta = validate(map_rec, map_key)
+            self.assertEqual(map_meta["source"], "Physical map")
+            self.assertTrue(res_store.put(map_key, json.dumps(map_rec).encode(), map_meta))
+
+            map_key_no_cover = str(uuid.uuid4())
+            map_rec_no_cover = dict(
+                map_rec, id=map_key_no_cover, patch=str(uuid.uuid4()), cover=None
+            )
+            map_meta_no_cover = validate(map_rec_no_cover, map_key_no_cover)
+            self.assertEqual(map_meta_no_cover["source"], "Physical map")
+            self.assertTrue(
+                res_store.put(
+                    map_key_no_cover,
+                    json.dumps(map_rec_no_cover).encode(),
+                    map_meta_no_cover,
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

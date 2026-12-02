@@ -148,7 +148,7 @@
         },
         "source": {
           "type": "string",
-          "description": "Capture source ('Camera sweep' or 'Imported image').",
+          "description": "Capture source ('Camera sweep', 'Imported image', or 'Physical map').",
           "maxLength": 32
         },
         "identity": {

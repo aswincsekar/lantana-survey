@@ -410,6 +410,96 @@ public final class FieldActivity extends Activity implements LocationListener, S
     }
 
     @JavascriptInterface
+    public void pickPhysicalMap() {
+      runOnUiThread(
+          () -> {
+            if (scanning) return;
+            startActivityForResult(
+                new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*"),
+                42);
+          });
+    }
+
+    @JavascriptInterface
+    public void saveMapImports(String rawJson) {
+      work.post(
+          () -> {
+            int saved = 0;
+            try {
+              JSONArray items = new JSONArray(rawJson);
+              File rootDir = JournalFiles.directory(FieldActivity.this);
+              for (int i = 0; i < items.length() && i < 100; i++) {
+                JSONObject item = items.getJSONObject(i);
+                String id = UUID.fromString(item.getString("id")).toString();
+                double lat = item.getDouble("lat");
+                double lon = item.getDouble("lon");
+                double acc = item.optDouble("accuracy", 15.0);
+                if (!Double.isFinite(lat)
+                    || !Double.isFinite(lon)
+                    || lat < -90
+                    || lat > 90
+                    || lon < -180
+                    || lon > 180) continue;
+                String patchId = item.optString("patch", "").trim();
+                if (patchId.isEmpty()) {
+                  String matched = findNearestPatchId(lat, lon, 25.0);
+                  patchId = matched != null ? matched : UUID.randomUUID().toString();
+                } else {
+                  patchId = UUID.fromString(patchId).toString();
+                }
+                String phaseStr = item.optString("phase", "Baseline");
+                if (!Arrays.asList("Baseline", "After clearance", "Regrowth").contains(phaseStr))
+                  phaseStr = "Baseline";
+                String photoB64 = item.optString("photo", "");
+                String maskB64 = item.optString("mask", "");
+                if (photoB64.length() < 16 || maskB64.length() < 16) continue;
+
+                JSONObject meta = new JSONObject();
+                meta.put("id", id)
+                    .put("patch", patchId)
+                    .put("at", item.optLong("at", System.currentTimeMillis() + i))
+                    .put("phase", phaseStr)
+                    .put("source", "Physical map")
+                    .put("identity", item.optString("identity", "likely_lantana"))
+                    .put("frames", 1)
+                    .put("model", item.optString("model", "physical-map-georef-v1"))
+                    .put("review", true)
+                    .put("lat", lat)
+                    .put("lon", lon)
+                    .put("accuracy", Math.max(1.0, Math.min(Double.isFinite(acc) ? acc : 15.0, 1000000.0)));
+                if (item.has("cover") && !item.isNull("cover")) {
+                  double cov = item.getDouble("cover");
+                  if (Double.isFinite(cov) && cov >= 0 && cov <= 100) meta.put("cover", cov);
+                } else {
+                  meta.put("cover", JSONObject.NULL);
+                }
+                meta.put("height", JSONObject.NULL);
+                visits.save(meta, photoB64, maskB64, null);
+                try {
+                  JournalFiles.write(rootDir, visits, id, false);
+                } catch (Exception ignored) {
+                }
+                saved++;
+              }
+              if (saved > 0) {
+                UploadJob.schedule(FieldActivity.this);
+                UploadJob.syncPending(FieldActivity.this);
+              }
+              final int count = saved;
+              js(
+                  "if (typeof onNativeMapImportsSaved === 'function') onNativeMapImportsSaved("
+                      + count
+                      + ");");
+            } catch (Exception e) {
+              android.util.Log.e("Fieldbook", "Physical map import save failed", e);
+              js("if (typeof onNativeMapImportsSaved === 'function') onNativeMapImportsSaved(-1);");
+            }
+          });
+    }
+
+    @JavascriptInterface
     public void example() {
       work.post(
           () -> {
@@ -1516,6 +1606,34 @@ public final class FieldActivity extends Activity implements LocationListener, S
 
   protected void onActivityResult(int req, int result, Intent data) {
     super.onActivityResult(req, result, data);
+    if (req == 42) {
+      if (result != RESULT_OK || data == null || data.getData() == null) return;
+      final Uri mapUri = data.getData();
+      work.post(
+          () -> {
+            try {
+              Bitmap b =
+                  ImageDecoder.decodeBitmap(
+                      ImageDecoder.createSource(getContentResolver(), mapUri),
+                      (decoder, info, s) -> {
+                        int max = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                        decoder.setTargetSampleSize(Math.max(1, (int) Math.ceil(max / 1400.0)));
+                        decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                      });
+              ByteArrayOutputStream out = new ByteArrayOutputStream();
+              b.compress(Bitmap.CompressFormat.JPEG, 82, out);
+              String b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+              js(
+                  "if (typeof onPhysicalMapPicked === 'function') onPhysicalMapPicked("
+                      + JSONObject.quote("data:image/jpeg;base64," + b64)
+                      + ");");
+            } catch (Exception e) {
+              android.util.Log.e("Fieldbook", "Physical map decode failed", e);
+              message("Unable to load the selected map image.");
+            }
+          });
+      return;
+    }
     if (req != 41 || result != RESULT_OK || data == null || data.getData() == null) {
       pendingImportLat = null;
       pendingImportLon = null;
