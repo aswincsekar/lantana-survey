@@ -5,14 +5,13 @@
 !backend
 !backend/server.py
 !backend/requirements.txt
-!firebase-applet-config.json
-!.firebaserc
 !mobile
 !mobile/app
 !mobile/app/src
 !mobile/app/src/main
 !mobile/app/src/main/assets
 !mobile/app/src/main/assets/index.html
+!mobile/app/src/main/assets/i18n.js
 !mobile/app/src/main/assets/field.js
 !mobile/app/src/main/assets/maps-bundle.js
 !mobile/app/src/main/assets/field.css

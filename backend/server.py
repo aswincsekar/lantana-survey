@@ -343,8 +343,57 @@ def _from_fs_doc(doc):
     return {k: _from_fs_val(v) for k, v in doc.get("fields", {}).items()}
 
 
+def summarize_shared_patches(visits):
+    """Aggregate non-PII ecological patch coordinates & summaries across all researchers."""
+    by_patch = {}
+    for v in visits:
+        patch_id = v.get("patch") or v.get("id")
+        if not patch_id:
+            continue
+        at = int(v.get("at") or 0)
+        has_coords = v.get("lat") is not None and v.get("lon") is not None
+        cur = by_patch.get(patch_id)
+        if cur is None:
+            by_patch[patch_id] = {
+                "id": patch_id,
+                "patch": patch_id,
+                "ownerId": v.get("ownerId") or "",
+                "latestPhase": v.get("phase") or "Baseline",
+                "latestIdentity": v.get("identity") or "legacy",
+                "latestCover": v.get("cover"),
+                "latestHeight": v.get("height"),
+                "lat": v.get("lat") if has_coords else None,
+                "lon": v.get("lon") if has_coords else None,
+                "accuracy": v.get("accuracy") if has_coords else None,
+                "latestVisitId": v.get("id"),
+                "visitCount": 1,
+                "firstObservedAt": at,
+                "updatedAt": at,
+            }
+        else:
+            cur["visitCount"] += 1
+            if at < cur["firstObservedAt"]:
+                cur["firstObservedAt"] = at
+            if at >= cur["updatedAt"]:
+                cur["updatedAt"] = at
+                cur["latestPhase"] = v.get("phase") or cur["latestPhase"]
+                cur["latestIdentity"] = v.get("identity") or "legacy"
+                cur["latestCover"] = v.get("cover")
+                cur["latestHeight"] = v.get("height")
+                cur["latestVisitId"] = v.get("id")
+                if has_coords:
+                    cur["lat"] = v.get("lat")
+                    cur["lon"] = v.get("lon")
+                    cur["accuracy"] = v.get("accuracy")
+            elif cur["lat"] is None and has_coords:
+                cur["lat"] = v.get("lat")
+                cur["lon"] = v.get("lon")
+                cur["accuracy"] = v.get("accuracy")
+    return sorted(by_patch.values(), key=lambda p: p.get("updatedAt", 0), reverse=True)
+
+
 class FirestoreRestStore:
-    """Stores researcher profiles, Lantana patches, and visits in Cloud Firestore using user ID tokens."""
+    """Stores researcher profiles, shared Lantana patches, and visits in Cloud Firestore using user ID tokens."""
 
     def __init__(self, project_id, database_id, id_token, user):
         self.project_id = project_id
@@ -354,7 +403,9 @@ class FirestoreRestStore:
         self.uid = user.get("uid", "")
         self.has_admin_claim = bool(user.get("admin") is True)
         self._profile_cache = None
+        self.last_transient_error = False
         encoded_db = urllib.parse.quote(database_id, safe="")
+        self.doc_root = f"projects/{project_id}/databases/{database_id}/documents"
         self.base = (
             f"https://firestore.googleapis.com/v1/projects/{project_id}"
             f"/databases/{encoded_db}/documents"
@@ -466,91 +517,115 @@ class FirestoreRestStore:
             self._profile_cache = {}
         return code in (200, 204, 404)
 
-    def _ensure_patch_for_visit(self, meta):
-        """Ensure /patches/{patchId} exists and is owned by caller before /visits/{visitId} is created.
-        Attempts POST directly to avoid pre-GET on non-existent IDs (no resource==null rule needed)."""
+    def _build_patch_doc(self, meta, key, existing=None):
         patch_id = meta["patch"]
-        qpatch = urllib.parse.quote(patch_id, safe="")
         identity = meta.get("identity") or "legacy"
-        initial_doc = {
+        visit_at = int(meta["at"])
+        has_coords = meta.get("lat") is not None and meta.get("lon") is not None
+        if existing is None:
+            doc = {
+                "id": patch_id,
+                "ownerId": self.uid,
+                "latestPhase": meta["phase"],
+                "latestIdentity": identity,
+                "latestCover": meta.get("cover"),
+                "latestHeight": meta.get("height"),
+                "lat": meta.get("lat") if has_coords else None,
+                "lon": meta.get("lon") if has_coords else None,
+                "accuracy": meta.get("accuracy") if has_coords else None,
+                "latestVisitId": key,
+                "lastAppliedVisitId": key,
+                "visitCount": 1,
+                "firstObservedAt": visit_at,
+                "updatedAt": visit_at,
+            }
+            return doc
+
+        cur_updated = int(existing.get("updatedAt", 0))
+        if visit_at < cur_updated:
+            # Older backfill visit: preserve existing newer summary fields verbatim and bump count only.
+            doc = dict(existing)
+            doc["visitCount"] = int(existing.get("visitCount", 1)) + 1
+            doc["lastAppliedVisitId"] = key
+            return doc
+
+        return {
             "id": patch_id,
-            "ownerId": self.uid,
+            "ownerId": existing["ownerId"],
             "latestPhase": meta["phase"],
             "latestIdentity": identity,
             "latestCover": meta.get("cover"),
             "latestHeight": meta.get("height"),
-            "lat": meta.get("lat"),
-            "lon": meta.get("lon"),
-            "visitCount": 1,
-            "firstObservedAt": int(meta["at"]),
-            "updatedAt": int(meta["at"]),
+            "lat": meta.get("lat") if has_coords else existing.get("lat"),
+            "lon": meta.get("lon") if has_coords else existing.get("lon"),
+            "accuracy": meta.get("accuracy") if has_coords else existing.get("accuracy"),
+            "latestVisitId": key,
+            "lastAppliedVisitId": key,
+            "visitCount": int(existing.get("visitCount", 1)) + 1,
+            "firstObservedAt": int(existing.get("firstObservedAt", visit_at)),
+            "updatedAt": visit_at,
         }
-        p_code, _ = self._req(
-            "POST",
-            f"/patches?documentId={qpatch}",
-            {"fields": {k: _to_fs_val(v) for k, v in initial_doc.items()}},
-        )
-        if p_code in (200, 201):
-            return "created", None
-        if p_code in (403, 409):
-            r_code, r_doc = self._req("GET", f"/patches/{qpatch}")
-            if r_code == 200:
-                cur = _from_fs_doc(r_doc)
-                if cur.get("ownerId") == self.uid:
-                    return "existing", cur
-        return "denied", None
 
-    def _increment_patch_after_visit(self, meta, cur):
-        patch_id = meta["patch"]
-        qpatch = urllib.parse.quote(patch_id, safe="")
-        identity = meta.get("identity") or "legacy"
-        doc_data = {
-            "id": patch_id,
-            "ownerId": cur["ownerId"],
-            "latestPhase": meta["phase"],
-            "latestIdentity": identity,
-            "latestCover": meta.get("cover"),
-            "latestHeight": meta.get("height"),
-            "lat": meta.get("lat", cur.get("lat")),
-            "lon": meta.get("lon", cur.get("lon")),
-            "visitCount": int(cur.get("visitCount", 1)) + 1,
-            "firstObservedAt": int(cur.get("firstObservedAt", meta["at"])),
-            "updatedAt": max(int(cur.get("updatedAt", 0)), int(meta["at"])),
+    def _check_existing_visit(self, key, meta):
+        """Query caller's own visits via :runQuery (matching allow list with zero existence oracle)."""
+        structured = {
+            "from": [{"collectionId": "visits"}],
+            "where": {
+                "compositeFilter": {
+                    "op": "AND",
+                    "filters": [
+                        {
+                            "fieldFilter": {
+                                "field": {"fieldPath": "ownerId"},
+                                "op": "EQUAL",
+                                "value": {"stringValue": self.uid},
+                            }
+                        },
+                        {
+                            "fieldFilter": {
+                                "field": {"fieldPath": "id"},
+                                "op": "EQUAL",
+                                "value": {"stringValue": key},
+                            }
+                        },
+                    ],
+                }
+            },
+            "limit": 1,
         }
-        self._req(
-            "PATCH",
-            f"/patches/{qpatch}",
-            {"fields": {k: _to_fs_val(v) for k, v in doc_data.items()}},
-        )
-
-    def _ensure_visit_media(self, key, qkey, full):
-        media_doc = {
-            "id": key,
-            "ownerId": self.uid,
-            "photo": full["photo"],
-            "mask": full["mask"],
-        }
-        if full.get("closeup"):
-            media_doc["closeup"] = full["closeup"]
-        m_code, _ = self._req(
-            "POST",
-            f"/visit_media?documentId={qkey}",
-            {"fields": {k: _to_fs_val(v) for k, v in media_doc.items()}},
-        )
-        if m_code in (200, 201):
-            return True
-        if m_code in (403, 409):
-            check_code, _ = self._req("GET", f"/visit_media/{qkey}")
-            return check_code == 200
-        return False
+        rv_code, rows = self._req("POST", ":runQuery", {"structuredQuery": structured})
+        if rv_code in (429, 500, 502, 503, 504):
+            self.last_transient_error = True
+            return "transient"
+        if rv_code != 200 or not isinstance(rows, list):
+            return "conflict"
+        docs = [
+            _from_fs_doc(item["document"])
+            for item in rows
+            if isinstance(item, dict) and "document" in item
+        ]
+        if not docs:
+            return "missing"
+        cur = docs[0]
+        if (
+            cur.get("ownerId") == self.uid
+            and cur.get("patch") == meta.get("patch")
+            and cur.get("at") == meta.get("at")
+            and cur.get("cover") == meta.get("cover")
+            and cur.get("phase") == meta.get("phase")
+            and cur.get("source") == meta.get("source")
+        ):
+            return "match"
+        return "conflict"
 
     def put(self, key, body, meta):
+        """Atomically commit patch summary, visit metadata, and visit media via Firestore :commit.
+        Uses optimistic concurrency (currentDocument.updateTime / exists:false) so retries are
+        idempotent and concurrent follow-ups on the same patch never lose or double-count visits."""
+        self.last_transient_error = False
         full = json.loads(body)
-        qkey = urllib.parse.quote(key, safe="")
-
-        patch_status, existing_patch = self._ensure_patch_for_visit(meta)
-        if patch_status == "denied":
-            return False
+        patch_id = meta["patch"]
+        qpatch = urllib.parse.quote(patch_id, safe="")
 
         prof = self.get_profile(self.uid)
         visit_doc = {"ownerId": self.uid}
@@ -564,30 +639,104 @@ class FirestoreRestStore:
                     continue
                 visit_doc[k] = val
 
-        v_code, _ = self._req(
-            "POST",
-            f"/visits?documentId={qkey}",
-            {"fields": {k: _to_fs_val(v) for k, v in visit_doc.items()}},
-        )
-        if v_code in (403, 409):
-            rv_code, rv_doc = self._req("GET", f"/visits/{qkey}")
-            if rv_code != 200:
+        media_doc = {
+            "id": key,
+            "ownerId": self.uid,
+            "photo": full["photo"],
+            "mask": full["mask"],
+        }
+        if full.get("closeup"):
+            media_doc["closeup"] = full["closeup"]
+
+        visit_write = {
+            "update": {
+                "name": f"{self.doc_root}/visits/{key}",
+                "fields": {k: _to_fs_val(v) for k, v in visit_doc.items()},
+            },
+            "currentDocument": {"exists": False},
+        }
+        media_write = {
+            "update": {
+                "name": f"{self.doc_root}/visit_media/{key}",
+                "fields": {k: _to_fs_val(v) for k, v in media_doc.items()},
+            },
+            "currentDocument": {"exists": False},
+        }
+
+        prefetched_patch = None
+        for _ in range(6):
+            if prefetched_patch is not None:
+                p_code, p_doc = prefetched_patch
+                prefetched_patch = None
+            else:
+                p_code, p_doc = self._req("GET", f"/patches/{qpatch}")
+            if p_code == 404:
+                existing = None
+                prev_update_time = None
+                patch_precond = {"exists": False}
+            elif p_code == 200:
+                existing = _from_fs_doc(p_doc)
+                if (
+                    existing.get("ownerId") != self.uid
+                    and not self.is_admin_user()
+                ):
+                    return False
+                prev_update_time = p_doc.get("updateTime")
+                patch_precond = (
+                    {"updateTime": prev_update_time}
+                    if prev_update_time
+                    else {"exists": True}
+                )
+            elif p_code in (429, 500, 502, 503, 504):
+                self.last_transient_error = True
                 return False
-            cur = _from_fs_doc(rv_doc)
-            if not (
-                cur.get("ownerId") == self.uid
-                and cur.get("patch") == meta.get("patch")
-                and cur.get("at") == meta.get("at")
-                and cur.get("cover") == meta.get("cover")
-            ):
+            else:
                 return False
-        elif v_code in (200, 201):
-            if patch_status == "existing" and existing_patch is not None:
-                self._increment_patch_after_visit(meta, existing_patch)
-        else:
+
+            patch_doc = self._build_patch_doc(meta, key, existing)
+            patch_write = {
+                "update": {
+                    "name": f"{self.doc_root}/patches/{patch_id}",
+                    "fields": {k: _to_fs_val(v) for k, v in patch_doc.items()},
+                },
+                "currentDocument": patch_precond,
+            }
+
+            c_code, _ = self._req(
+                "POST",
+                ":commit",
+                {"writes": [patch_write, visit_write, media_write]},
+            )
+            if c_code in (200, 201):
+                return True
+            if c_code in (400, 409):
+                state = self._check_existing_visit(key, meta)
+                if state == "match":
+                    return True
+                if state == "missing":
+                    # Re-check the patch doc: only retry if a concurrent upload actually mutated it.
+                    np_code, np_doc = self._req("GET", f"/patches/{qpatch}")
+                    if np_code in (429, 500, 502, 503, 504):
+                        self.last_transient_error = True
+                        return False
+                    patch_changed = (existing is None and np_code == 200) or (
+                        existing is not None
+                        and np_code == 200
+                        and np_doc.get("updateTime") != prev_update_time
+                    )
+                    if patch_changed:
+                        prefetched_patch = (np_code, np_doc)
+                        continue
+                    # Patch did not change -> visit/media ID already exists under another owner.
+                    return False
+                return False
+            if c_code in (429, 500, 502, 503, 504):
+                self.last_transient_error = True
+                return False
             return False
 
-        return self._ensure_visit_media(key, qkey, full)
+        self.last_transient_error = True
+        return False
 
     def get(self, key):
         qkey = urllib.parse.quote(key, safe="")
@@ -625,9 +774,32 @@ class FirestoreRestStore:
             if isinstance(item, dict) and "document" in item
         ]
 
+    def list_patches(self):
+        """Return shared non-PII patch locations across all authenticated researchers."""
+        structured = {"from": [{"collectionId": "patches"}], "limit": 500}
+        code, rows = self._req(
+            "POST", ":runQuery", {"structuredQuery": structured}
+        )
+        if code != 200 or not isinstance(rows, list):
+            return []
+        patches = []
+        for item in rows:
+            if not (isinstance(item, dict) and "document" in item):
+                continue
+            doc = _from_fs_doc(item["document"])
+            if doc.get("id") and not doc.get("patch"):
+                doc["patch"] = doc["id"]
+            patches.append(doc)
+        patches.sort(key=lambda p: int(p.get("updatedAt") or 0), reverse=True)
+        return patches
+
 
 class LocalStore:
-    def __init__(self):
+    def __init__(self, user=None):
+        self.user = user or {}
+        self.uid = self.user.get("uid", "")
+        self.has_admin_claim = bool(self.user.get("admin") is True)
+        self.last_transient_error = False
         self.path = os.environ.get("FIELD_DB", "fieldbook.sqlite")
         with sqlite3.connect(self.path) as db:
             db.execute(
@@ -637,25 +809,60 @@ class LocalStore:
                 "CREATE TABLE IF NOT EXISTS profiles(uid TEXT PRIMARY KEY, data BLOB NOT NULL)"
             )
 
+    def _is_admin(self):
+        if self.has_admin_claim:
+            return True
+        if not self.uid:
+            return False
+        return self.get_profile(self.uid).get("role") == "admin"
+
+    def _can_read_visit(self, meta):
+        if self._is_admin():
+            return True
+        owner_id = meta.get("ownerId") if isinstance(meta, dict) else None
+        return bool(self.uid and owner_id and owner_id == self.uid)
+
     def put(self, key, body, meta):
+        stored_meta = dict(meta)
+        if self.uid:
+            stored_meta["ownerId"] = self.uid
         with sqlite3.connect(self.path) as db:
             db.execute(
                 "INSERT OR IGNORE INTO visits VALUES(?,?,?)",
-                (key, body, canonical(meta)),
+                (key, body, canonical(stored_meta)),
             )
-            return (
-                db.execute("SELECT body FROM visits WHERE id=?", (key,)).fetchone()[0]
-                == body
-            )
+            row = db.execute(
+                "SELECT body, meta FROM visits WHERE id=?", (key,)
+            ).fetchone()
+            if not row or row[0] != body:
+                return False
+            existing_meta = json.loads(row[1])
+            existing_owner = existing_meta.get("ownerId")
+            if self.uid and existing_owner and existing_owner != self.uid:
+                return False
+            return True
 
     def get(self, key):
         with sqlite3.connect(self.path) as db:
-            row = db.execute("SELECT body FROM visits WHERE id=?", (key,)).fetchone()
-            return row[0] if row else None
+            row = db.execute(
+                "SELECT body, meta FROM visits WHERE id=?", (key,)
+            ).fetchone()
+            if not row:
+                return None
+            meta = json.loads(row[1])
+            if not self._can_read_visit(meta):
+                return None
+            return row[0]
 
     def list(self):
         with sqlite3.connect(self.path) as db:
-            return [json.loads(r[0]) for r in db.execute("SELECT meta FROM visits")]
+            rows = [json.loads(r[0]) for r in db.execute("SELECT meta FROM visits")]
+        return [m for m in rows if self._can_read_visit(m)]
+
+    def list_patches(self):
+        with sqlite3.connect(self.path) as db:
+            rows = [json.loads(r[0]) for r in db.execute("SELECT meta FROM visits")]
+        return summarize_shared_patches(rows)
 
     def save_profile(self, uid, profile):
         with sqlite3.connect(self.path) as db:
@@ -678,17 +885,37 @@ class LocalStore:
 
 
 class CloudStore:
-    def __init__(self):
+    def __init__(self, user=None):
         from google.cloud import storage
 
+        self.user = user or {}
+        self.uid = self.user.get("uid", "")
+        self.has_admin_claim = bool(self.user.get("admin") is True)
+        self.last_transient_error = False
         self.bucket = storage.Client().bucket(os.environ["FIELD_BUCKET"])
+
+    def _is_admin(self):
+        if self.has_admin_claim:
+            return True
+        if not self.uid:
+            return False
+        return self.get_profile(self.uid).get("role") == "admin"
+
+    def _can_read_visit(self, meta):
+        if self._is_admin():
+            return True
+        owner_id = meta.get("ownerId") if isinstance(meta, dict) else None
+        return bool(self.uid and owner_id and owner_id == self.uid)
 
     def put(self, key, body, meta):
         from google.api_core.exceptions import PreconditionFailed
 
+        stored_meta = dict(meta)
+        if self.uid:
+            stored_meta["ownerId"] = self.uid
         blob = self.bucket.blob("visits/" + key + ".json")
         digest = hashlib.sha256(body).hexdigest()
-        blob.metadata = {"visit": canonical(meta).decode(), "sha256": digest}
+        blob.metadata = {"visit": canonical(stored_meta).decode(), "sha256": digest}
         try:
             blob.upload_from_string(
                 body, content_type="application/json", if_generation_match=0
@@ -696,22 +923,46 @@ class CloudStore:
             return True
         except PreconditionFailed:
             blob.reload()
-            return blob.metadata.get("sha256") == digest
+            if not blob.metadata or blob.metadata.get("sha256") != digest:
+                return False
+            existing_meta = json.loads(blob.metadata.get("visit", "{}"))
+            existing_owner = existing_meta.get("ownerId")
+            if self.uid and existing_owner and existing_owner != self.uid:
+                return False
+            return True
 
     def get(self, key):
         from google.api_core.exceptions import NotFound
 
+        blob = self.bucket.blob("visits/" + key + ".json")
         try:
-            return self.bucket.blob("visits/" + key + ".json").download_as_bytes()
+            blob.reload()
+            meta = (
+                json.loads(blob.metadata["visit"])
+                if blob.metadata and "visit" in blob.metadata
+                else {}
+            )
+            if not self._can_read_visit(meta):
+                return None
+            return blob.download_as_bytes()
         except NotFound:
             return None
 
     def list(self):
-        return [
+        visits = [
             json.loads(b.metadata["visit"])
             for b in self.bucket.list_blobs(prefix="visits/")
             if b.metadata and "visit" in b.metadata
         ]
+        return [m for m in visits if self._can_read_visit(m)]
+
+    def list_patches(self):
+        visits = [
+            json.loads(b.metadata["visit"])
+            for b in self.bucket.list_blobs(prefix="visits/")
+            if b.metadata and "visit" in b.metadata
+        ]
+        return summarize_shared_patches(visits)
 
     def save_profile(self, uid, profile):
         blob = self.bucket.blob("profiles/" + uid + ".json")
@@ -739,15 +990,15 @@ class CloudStore:
 def resolve_store(user, id_token):
     mode = os.environ.get("FIELD_STORE", "").strip().lower()
     if mode == "sqlite":
-        return LocalStore()
+        return LocalStore(user)
     if os.environ.get("FIELD_BUCKET"):
-        return CloudStore()
+        return CloudStore(user)
     cfg = firebase_web_config()
     if cfg.get("projectId") and cfg.get("firestoreDatabaseId"):
         return FirestoreRestStore(
             cfg["projectId"], cfg["firestoreDatabaseId"], id_token, user
         )
-    return LocalStore()
+    return LocalStore(user)
 
 
 def app(env, start):
@@ -756,7 +1007,7 @@ def app(env, start):
         [
             ("Access-Control-Allow-Origin", origin),
             ("Access-Control-Allow-Headers", "Authorization, Content-Type"),
-            ("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS"),
+            ("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS"),
             ("Vary", "Origin"),
         ]
         if origin == "https://fieldbook.invalid"
@@ -900,6 +1151,9 @@ def app(env, start):
             ),
         )
 
+    if path == "/patches" and method == "GET":
+        return response("200 OK", canonical(store.list_patches()))
+
     if path == "/visits" and method == "GET":
         return response(
             "200 OK",
@@ -920,8 +1174,15 @@ def app(env, start):
         v = json.loads(env["wsgi.input"].read(size))
         accepted = store.put(key, canonical(v), validate(v, key))
         if not accepted:
+            if getattr(store, "last_transient_error", False):
+                print(
+                    f"[PUT /visits/{key}] transient store failure -> 503 Service Unavailable",
+                    flush=True,
+                )
+                return response("503 Service Unavailable")
             print(f"[PUT /visits/{key}] rejected by store.put -> 409 Conflict", flush=True)
-        return response("204 No Content" if accepted else "409 Conflict")
+            return response("409 Conflict")
+        return response("204 No Content")
     except (
         ValueError,
         KeyError,

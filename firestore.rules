@@ -6,29 +6,32 @@ rules_version = '2';
 // Collection: users
 // Document ID: {userId} (matches Firebase Auth UID)
 // Fields:
-//   - uid: string (required, immutable, size 1..128) - Firebase Auth UID
+//   - uid: string (required, immutable once set, size 1..128) - Firebase Auth UID
 //   - name: string (required, mutable by owner/admin, size 0..120) - researcher full name
 //   - email: string (optional, mutable by owner/admin, size 0..320) - researcher email
-//   - phone: string (optional, mutable by owner/admin, size 0..24) - E.164 phone number
+//   - phone: string (optional, mutable by owner/admin, E.164 or empty, size 0..24) - E.164 phone number
 //   - provider: string (required, mutable by owner/admin, enum ['phone', 'google']) - sign-in method
 //   - role: string (required, immutable for non-admin, enum ['researcher', 'admin']) - user role
-//   - createdAt: timestamp (required, immutable) - account creation timestamp
-//   - lastLoginAt: timestamp (required, mutable by owner/admin) - latest login timestamp
+//   - createdAt: timestamp (required, immutable, near server time on create) - account creation timestamp
+//   - lastLoginAt: timestamp (required, mutable by owner/admin, near server time) - latest login timestamp
 //
-// Collection: patches
+// Collection: patches (shared non-PII ecological patch locations across researchers)
 // Document ID: {patchId} (UUID string)
 // Fields:
 //   - id: string (required, immutable, size 1..64) - matches {patchId}
 //   - ownerId: string (required, immutable, size 1..128) - creator researcher UID
-//   - latestPhase: string (required, mutable, enum ['Baseline', 'After clearance', 'Regrowth'])
-//   - latestIdentity: string (required, mutable, enum ['likely_lantana', 'closeup_match', 'unidentified', 'legacy'])
-//   - latestCover: number or null (optional, mutable, 0..100) - visible cover %
-//   - latestHeight: number or null (optional, mutable, 0..100) - canopy height (m)
-//   - lat: number or null (optional, mutable, -90..90) - latitude
-//   - lon: number or null (optional, mutable, -180..180) - longitude
-//   - visitCount: int (required, mutable, 1..10000; must be 1 on create) - recorded visits count
-//   - firstObservedAt: int (required, immutable, >= 0) - first visit epoch ms
-//   - updatedAt: int (required, mutable, >= 0) - latest visit epoch ms
+//   - latestPhase: string (required, mutable via atomic visit commit, enum ['Baseline', 'After clearance', 'Regrowth'])
+//   - latestIdentity: string (required, mutable via atomic visit commit, enum ['likely_lantana', 'closeup_match', 'unidentified', 'legacy'])
+//   - latestCover: number or null (optional, mutable via atomic visit commit, 0..100) - visible cover %
+//   - latestHeight: number or null (optional, mutable via atomic visit commit, 0..100) - canopy height (m)
+//   - lat: number or null (optional, mutable via atomic visit commit, -90..90) - latitude
+//   - lon: number or null (optional, mutable via atomic visit commit, -180..180) - longitude
+//   - accuracy: number or null (optional, mutable via atomic visit commit, 0..1000000) - GPS horizontal accuracy (m)
+//   - latestVisitId: string or null (optional, mutable via atomic visit commit, size 1..64) - newest visit UUID
+//   - lastAppliedVisitId: string or null (optional, mutable via atomic visit commit, size 1..64) - visit UUID applied in this atomic commit
+//   - visitCount: int (required, mutable via atomic visit commit, 1..10000; must be 1 on create, +1 per new visit)
+//   - firstObservedAt: int (required, immutable, 0..request.time + 60s) - first visit epoch ms
+//   - updatedAt: int (required, mutable via atomic visit commit, 0..request.time + 60s) - latest visit epoch ms
 //
 // Collection: visits
 // Document ID: {visitId} (UUID string)
@@ -37,7 +40,7 @@ rules_version = '2';
 //   - patch: string (required, immutable, size 1..64) - patch UUID
 //   - ownerId: string (required, immutable, size 1..128) - uploader researcher UID
 //   - researcherName: string (optional, immutable, size 0..120) - researcher name
-//   - at: int (required, immutable, >= 0) - capture timestamp epoch ms
+//   - at: int (required, immutable, 0..request.time + 60s) - capture timestamp epoch ms
 //   - phase: string (required, immutable, enum ['Baseline', 'After clearance', 'Regrowth'])
 //   - source: string (required, immutable, enum ['Imported image', 'Camera sweep', 'Physical map'])
 //   - identity: string (optional, immutable, enum ['likely_lantana', 'closeup_match', 'unidentified'])
@@ -58,9 +61,9 @@ rules_version = '2';
 // Fields:
 //   - id: string (required, immutable, size 1..64) - matches {visitId}
 //   - ownerId: string (required, immutable, size 1..128) - uploader researcher UID
-//   - photo: string (required, immutable, size 16..750000) - base64 JPEG overview
-//   - mask: string (required, immutable, size 16..200000) - base64 PNG mask
-//   - closeup: string or null (optional, immutable, size 0..400000) - base64 JPEG close-up
+//   - photo: string (required, immutable, size 16..750000, base64 JPEG '/9j/') - overview frame
+//   - mask: string (required, immutable, size 16..200000, base64 PNG 'iVBORw0KGgo') - segmentation mask
+//   - closeup: string or null (optional, immutable, size 16..400000, base64 JPEG '/9j/') - close-up frame
 //
 // ===============================================================
 // Access Matrix
@@ -68,29 +71,29 @@ rules_version = '2';
 // Collection: users/{userId} (contains PII: email, phone)
 //   get:    owner (request.auth.uid == userId) or admin
 //   list:   admin only (prevents cross-user PII enumeration)
-//   create: owner (uid == userId == request.auth.uid, role == 'researcher' unless admin)
-//   update: owner -> ['name', 'email', 'phone', 'provider', 'lastLoginAt'] (uid, createdAt, role locked)
-//           admin -> ['name', 'email', 'phone', 'provider', 'role', 'lastLoginAt'] (uid, createdAt locked)
+//   create: owner (uid == userId == request.auth.uid, role == 'researcher' unless admin, createdAt/lastLoginAt near server time)
+//   update: owner -> ['name', 'email', 'phone', 'provider', 'lastLoginAt'] (uid immutable once set, createdAt & role locked)
+//           admin -> ['name', 'email', 'phone', 'provider', 'role', 'lastLoginAt'] (uid immutable once set, createdAt locked)
 //   delete: owner or admin
 //
-// Collection: patches/{patchId}
-//   get:      owner (resource.data.ownerId == request.auth.uid) or admin
-//   list:     owner (resource.data.ownerId == request.auth.uid) or admin
-//   create:   authenticated researcher (ownerId == request.auth.uid, id == patchId, visitCount == 1, updatedAt >= firstObservedAt)
-//   update:   owner or admin -> ['latestPhase', 'latestIdentity', 'latestCover', 'latestHeight', 'lat', 'lon', 'visitCount', 'updatedAt'] (id, ownerId, firstObservedAt locked; visitCount increments by +1)
-//   delete:   admin only (prevents owner delete-and-recreate bypass of immutability/visitCount)
+// Collection: patches/{patchId} (shared non-PII patch locations for collaborative field mapping)
+//   get:      any authenticated researcher
+//   list:     any authenticated researcher
+//   create:   authenticated researcher atomically committing matching /visits/{lastAppliedVisitId} + /visit_media/{lastAppliedVisitId} (ownerId == request.auth.uid, id == patchId, visitCount == 1, timestamps <= server time + 60s)
+//   update:   patch owner (resource.data.get('ownerId', '') == request.auth.uid) or admin, atomically committing a brand-new /visits/{lastAppliedVisitId} + /visit_media/{lastAppliedVisitId} (id, ownerId, firstObservedAt locked; visitCount +1; timestamps <= server time + 60s; summary fields bound to the committed visit via getAfter)
+//   delete:   admin only (prevents delete-and-recreate bypass of immutability/visitCount)
 //
 // Collection: visits/{visitId}
-//   get:      owner (resource.data.ownerId == request.auth.uid) or admin
+//   get:      owner (resource != null && resource.data.get('ownerId', '') == request.auth.uid) or admin
 //   list:     owner (resource.data.ownerId == request.auth.uid) or admin
-//   create:   authenticated researcher (ownerId == request.auth.uid, id == visitId, parent /patches/{patch} exists and owned by caller)
+//   create:   authenticated researcher (ownerId == request.auth.uid, id == visitId, timestamps <= server time + 60s, atomically creating caller-owned /patches/{patch} OR updating caller-owned/admin /patches/{patch} with a new lastAppliedVisitId == visitId, AND atomically creating a brand-new /visit_media/{visitId} owned by caller)
 //   update:   none (scientific survey records are immutable once created)
 //   delete:   admin only (prevents owner delete-and-recreate bypass of immutability)
 //
 // Collection: visit_media/{visitId}
-//   get:      owner (resource.data.ownerId == request.auth.uid) or admin
+//   get:      owner (resource != null && resource.data.get('ownerId', '') == request.auth.uid) or admin
 //   list:     none (media blobs are fetched strictly by document ID)
-//   create:   authenticated researcher (ownerId == request.auth.uid, id == visitId, parent /visits/{visitId} exists and owned by caller)
+//   create:   authenticated researcher (ownerId == request.auth.uid, id == visitId, atomically paired with a brand-new /visits/{visitId} owned by caller via !exists/existsAfter/getAfter)
 //   update:   none (immutable)
 //   delete:   admin only (prevents owner delete-and-recreate bypass of immutability)
 // ===============================================================
@@ -105,9 +108,9 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    function uidNotModified() {
+    function uidNotModified(userId) {
       return !('uid' in resource.data)
-        ? (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid)
+        ? (!('uid' in request.resource.data) || request.resource.data.uid == userId)
         : ('uid' in request.resource.data && request.resource.data.uid == resource.data.uid);
     }
 
@@ -140,11 +143,23 @@ service cloud.firestore {
         && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
     }
 
+    function isValidPhone(phone) {
+      return phone is string
+        && phone.size() <= 24
+        && (phone == '' || phone.matches("^\\+[1-9][0-9]{7,14}$"));
+    }
+
     function isValidId(val) {
       return val is string
         && val.size() >= 1
         && val.size() <= 64
         && val.matches("^[a-zA-Z0-9-]+$");
+    }
+
+    function isRecentTimestamp(ts) {
+      return ts is timestamp
+        && ts.toMillis() >= request.time.toMillis() - 300000
+        && ts.toMillis() <= request.time.toMillis() + 300000;
     }
 
     function isOptionalBoundedNumber(data, field, lo, hi) {
@@ -157,7 +172,7 @@ service cloud.firestore {
       let hasLat = ('lat' in data) && data.lat != null;
       let hasLon = ('lon' in data) && data.lon != null;
       let hasAcc = ('accuracy' in data) && data.accuracy != null;
-      return (!hasLat && !hasLon)
+      return (!hasLat && !hasLon && !hasAcc)
         || (hasLat && hasLon && (!requireAccuracy || hasAcc));
     }
 
@@ -167,16 +182,16 @@ service cloud.firestore {
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
         && data.name is string && data.name.size() <= 120
         && (!('email' in data) || (data.email is string && (data.email == '' || isValidEmail(data.email))))
-        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 24))
+        && (!('phone' in data) || isValidPhone(data.phone))
         && data.provider in ['phone', 'google']
         && data.role in ['researcher', 'admin']
         && data.createdAt is timestamp
-        && data.lastLoginAt is timestamp;
+        && isRecentTimestamp(data.lastLoginAt);
     }
 
     function isValidPatch(data) {
       return hasRequiredFields(['id', 'ownerId', 'latestPhase', 'latestIdentity', 'visitCount', 'firstObservedAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['id', 'ownerId', 'latestPhase', 'latestIdentity', 'latestCover', 'latestHeight', 'lat', 'lon', 'visitCount', 'firstObservedAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['id', 'ownerId', 'latestPhase', 'latestIdentity', 'latestCover', 'latestHeight', 'lat', 'lon', 'accuracy', 'latestVisitId', 'lastAppliedVisitId', 'visitCount', 'firstObservedAt', 'updatedAt'])
         && isValidId(data.id)
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.latestPhase in ['Baseline', 'After clearance', 'Regrowth']
@@ -185,10 +200,73 @@ service cloud.firestore {
         && isOptionalBoundedNumber(data, 'latestHeight', 0, 100)
         && isOptionalBoundedNumber(data, 'lat', -90, 90)
         && isOptionalBoundedNumber(data, 'lon', -180, 180)
+        && isOptionalBoundedNumber(data, 'accuracy', 0, 1000000)
         && hasValidCoords(data, false)
+        && (!('latestVisitId' in data) || data.latestVisitId == null || isValidId(data.latestVisitId))
+        && (!('lastAppliedVisitId' in data) || data.lastAppliedVisitId == null || isValidId(data.lastAppliedVisitId))
         && data.visitCount is int && data.visitCount >= 1 && data.visitCount <= 10000
-        && data.firstObservedAt is int && data.firstObservedAt >= 0
-        && data.updatedAt is int && data.updatedAt >= 0;
+        && data.firstObservedAt is int && data.firstObservedAt >= 0 && data.firstObservedAt <= request.time.toMillis() + 60000
+        && data.updatedAt is int && data.updatedAt >= 0 && data.updatedAt <= request.time.toMillis() + 60000;
+    }
+
+    function isAtomicPatchCreate(patchId) {
+      let visitId = request.resource.data.get('lastAppliedVisitId', '');
+      let visitPath = /databases/$(database)/documents/visits/$(visitId);
+      return isValidId(visitId)
+        && request.resource.data.get('latestVisitId', '') == visitId
+        && !exists(visitPath)
+        && existsAfter(visitPath)
+        && getAfter(visitPath).data.patch == patchId
+        && getAfter(visitPath).data.ownerId == request.auth.uid
+        && request.resource.data.latestPhase == getAfter(visitPath).data.phase
+        && request.resource.data.latestIdentity == getAfter(visitPath).data.get('identity', 'legacy')
+        && request.resource.data.get('latestCover', null) == getAfter(visitPath).data.get('cover', null)
+        && request.resource.data.get('latestHeight', null) == getAfter(visitPath).data.get('height', null)
+        && request.resource.data.firstObservedAt == getAfter(visitPath).data.at
+        && request.resource.data.updatedAt == getAfter(visitPath).data.at
+        && request.resource.data.get('lat', null) == getAfter(visitPath).data.get('lat', null)
+        && request.resource.data.get('lon', null) == getAfter(visitPath).data.get('lon', null)
+        && request.resource.data.get('accuracy', null) == getAfter(visitPath).data.get('accuracy', null);
+    }
+
+    function isAtomicPatchUpdate(patchId) {
+      let visitId = request.resource.data.get('lastAppliedVisitId', '');
+      let visitPath = /databases/$(database)/documents/visits/$(visitId);
+      return isValidId(visitId)
+        && visitId != resource.data.get('lastAppliedVisitId', '')
+        && !exists(visitPath)
+        && existsAfter(visitPath)
+        && getAfter(visitPath).data.patch == patchId
+        && getAfter(visitPath).data.ownerId == request.auth.uid
+        && (
+          (
+            getAfter(visitPath).data.at >= resource.data.updatedAt
+            && request.resource.data.updatedAt == getAfter(visitPath).data.at
+            && request.resource.data.latestPhase == getAfter(visitPath).data.phase
+            && request.resource.data.latestIdentity == getAfter(visitPath).data.get('identity', 'legacy')
+            && request.resource.data.get('latestCover', null) == getAfter(visitPath).data.get('cover', null)
+            && request.resource.data.get('latestHeight', null) == getAfter(visitPath).data.get('height', null)
+            && request.resource.data.get('latestVisitId', '') == visitId
+            && (
+              (
+                getAfter(visitPath).data.get('lat', null) != null
+                && request.resource.data.get('lat', null) == getAfter(visitPath).data.get('lat', null)
+                && request.resource.data.get('lon', null) == getAfter(visitPath).data.get('lon', null)
+                && request.resource.data.get('accuracy', null) == getAfter(visitPath).data.get('accuracy', null)
+              )
+              || (
+                getAfter(visitPath).data.get('lat', null) == null
+                && request.resource.data.get('lat', null) == resource.data.get('lat', null)
+                && request.resource.data.get('lon', null) == resource.data.get('lon', null)
+                && request.resource.data.get('accuracy', null) == resource.data.get('accuracy', null)
+              )
+            )
+          )
+          || (
+            getAfter(visitPath).data.at < resource.data.updatedAt
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['visitCount', 'lastAppliedVisitId'])
+          )
+        );
     }
 
     function isValidVisit(data) {
@@ -198,7 +276,7 @@ service cloud.firestore {
         && isValidId(data.patch)
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && (!('researcherName' in data) || data.researcherName == null || (data.researcherName is string && data.researcherName.size() <= 120))
-        && data.at is int && data.at >= 0
+        && data.at is int && data.at >= 0 && data.at <= request.time.toMillis() + 60000
         && data.phase in ['Baseline', 'After clearance', 'Regrowth']
         && data.source in ['Imported image', 'Camera sweep', 'Physical map']
         && (!('identity' in data) || data.identity == null || data.identity in ['likely_lantana', 'closeup_match', 'unidentified'])
@@ -221,9 +299,9 @@ service cloud.firestore {
         && hasOnlyAllowedFields(['id', 'ownerId', 'photo', 'mask', 'closeup'])
         && isValidId(data.id)
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
-        && data.photo is string && data.photo.size() >= 16 && data.photo.size() <= 750000
-        && data.mask is string && data.mask.size() >= 16 && data.mask.size() <= 200000
-        && (!('closeup' in data) || data.closeup == null || (data.closeup is string && data.closeup.size() <= 400000));
+        && data.photo is string && data.photo.size() >= 16 && data.photo.size() <= 750000 && data.photo[0:4] == '/9j/'
+        && data.mask is string && data.mask.size() >= 16 && data.mask.size() <= 200000 && data.mask[0:11] == 'iVBORw0KGgo'
+        && (!('closeup' in data) || data.closeup == null || (data.closeup is string && data.closeup.size() >= 16 && data.closeup.size() <= 400000 && data.closeup[0:4] == '/9j/'));
     }
 
     match /users/{userId} {
@@ -231,35 +309,35 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isOwner(userId)
         && isValidUser(request.resource.data)
+        && isRecentTimestamp(request.resource.data.createdAt)
         && request.resource.data.uid == userId
         && request.resource.data.uid == request.auth.uid
         && (request.resource.data.role == 'researcher' || isAdmin());
       allow update: if (isOwner(userId) || isAdmin())
         && isValidUser(request.resource.data)
         && request.resource.data.uid == userId
-        && uidNotModified()
-        && areImmutableFieldsUnchanged(['uid', 'createdAt'])
+        && uidNotModified(userId)
+        && areImmutableFieldsUnchanged(['createdAt'])
         && (areImmutableFieldsUnchanged(['role']) || isAdmin());
       allow delete: if isOwner(userId) || isAdmin();
     }
 
     match /patches/{patchId} {
-      allow get: if isAuthenticated()
-        && ((resource != null && resource.data.get('ownerId', '') == request.auth.uid) || isAdmin());
-      allow list: if isAuthenticated()
-        && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get, list: if isAuthenticated();
       allow create: if isAuthenticated()
         && isValidPatch(request.resource.data)
         && request.resource.data.id == patchId
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.visitCount == 1
-        && request.resource.data.updatedAt >= request.resource.data.firstObservedAt;
+        && request.resource.data.updatedAt >= request.resource.data.firstObservedAt
+        && isAtomicPatchCreate(patchId);
       allow update: if isAuthenticated()
-        && (resource.data.ownerId == request.auth.uid || isAdmin())
+        && (resource.data.get('ownerId', '') == request.auth.uid || isAdmin())
         && isValidPatch(request.resource.data)
         && areImmutableFieldsUnchanged(['id', 'ownerId', 'firstObservedAt'])
         && request.resource.data.visitCount == resource.data.visitCount + 1
-        && request.resource.data.updatedAt >= resource.data.updatedAt;
+        && request.resource.data.updatedAt >= resource.data.updatedAt
+        && isAtomicPatchUpdate(patchId);
       allow delete: if isAdmin();
     }
 
@@ -272,8 +350,24 @@ service cloud.firestore {
         && isValidVisit(request.resource.data)
         && request.resource.data.id == visitId
         && request.resource.data.ownerId == request.auth.uid
-        && exists(/databases/$(database)/documents/patches/$(request.resource.data.patch))
-        && get(/databases/$(database)/documents/patches/$(request.resource.data.patch)).data.ownerId == request.auth.uid;
+        && (
+          (
+            !exists(/databases/$(database)/documents/patches/$(request.resource.data.patch))
+            && existsAfter(/databases/$(database)/documents/patches/$(request.resource.data.patch))
+            && getAfter(/databases/$(database)/documents/patches/$(request.resource.data.patch)).data.ownerId == request.auth.uid
+          )
+          || (
+            exists(/databases/$(database)/documents/patches/$(request.resource.data.patch))
+            && (get(/databases/$(database)/documents/patches/$(request.resource.data.patch)).data.get('ownerId', '') == request.auth.uid || isAdmin())
+            && get(/databases/$(database)/documents/patches/$(request.resource.data.patch)).data.get('lastAppliedVisitId', '') != visitId
+            && existsAfter(/databases/$(database)/documents/patches/$(request.resource.data.patch))
+          )
+        )
+        && getAfter(/databases/$(database)/documents/patches/$(request.resource.data.patch)).data.get('lastAppliedVisitId', '') == visitId
+        && !exists(/databases/$(database)/documents/visit_media/$(visitId))
+        && existsAfter(/databases/$(database)/documents/visit_media/$(visitId))
+        && getAfter(/databases/$(database)/documents/visit_media/$(visitId)).data.ownerId == request.auth.uid
+        && request.resource.data.get('hasCloseup', false) == (getAfter(/databases/$(database)/documents/visit_media/$(visitId)).data.get('closeup', null) != null);
       allow update: if false;
       allow delete: if isAdmin();
     }
@@ -286,8 +380,9 @@ service cloud.firestore {
         && isValidVisitMedia(request.resource.data)
         && request.resource.data.id == visitId
         && request.resource.data.ownerId == request.auth.uid
-        && exists(/databases/$(database)/documents/visits/$(visitId))
-        && get(/databases/$(database)/documents/visits/$(visitId)).data.ownerId == request.auth.uid;
+        && !exists(/databases/$(database)/documents/visits/$(visitId))
+        && existsAfter(/databases/$(database)/documents/visits/$(visitId))
+        && getAfter(/databases/$(database)/documents/visits/$(visitId)).data.ownerId == request.auth.uid;
       allow update: if false;
       allow delete: if isAdmin();
     }

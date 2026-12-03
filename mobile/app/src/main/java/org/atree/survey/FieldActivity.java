@@ -203,7 +203,11 @@ public final class FieldActivity extends Activity implements LocationListener, S
         .remove("signed_out_fresh")
         .apply();
     UploadJob.schedule(this);
-    work.post(() -> UploadJob.syncPending(FieldActivity.this));
+    work.post(
+        () -> {
+          UploadJob.syncPending(FieldActivity.this);
+          fetchSharedPatchesFromServer();
+        });
     js("if (typeof onNativeAuthComplete === 'function') onNativeAuthComplete();");
     message("Signed in" + (!label.isEmpty() ? " as " + label : "") + ".");
   }
@@ -298,6 +302,21 @@ public final class FieldActivity extends Activity implements LocationListener, S
       } catch (Exception e) {
         return "[]";
       }
+    }
+
+    @JavascriptInterface
+    public String sharedPatches() {
+      try {
+        String cached = getSharedPreferences("sync", 0).getString("shared_patches_cache", "[]");
+        return new JSONArray(cached).toString();
+      } catch (Exception e) {
+        return "[]";
+      }
+    }
+
+    @JavascriptInterface
+    public void refreshSharedPatches() {
+      work.post(() -> fetchSharedPatchesFromServer());
     }
 
     @JavascriptInterface
@@ -486,6 +505,7 @@ public final class FieldActivity extends Activity implements LocationListener, S
               if (saved > 0) {
                 UploadJob.schedule(FieldActivity.this);
                 UploadJob.syncPending(FieldActivity.this);
+                fetchSharedPatchesFromServer();
               }
               final int count = saved;
               js(
@@ -584,6 +604,7 @@ public final class FieldActivity extends Activity implements LocationListener, S
       work.post(
           () -> {
             UploadJob.SyncOutcome out = UploadJob.syncPending(FieldActivity.this);
+            fetchSharedPatchesFromServer();
             if (out.uploaded > 0 && out.remaining == 0) {
               message("Synced " + out.uploaded + (out.uploaded == 1 ? " visit" : " visits") + " to Cloud Firestore.");
             } else if (out.uploaded > 0) {
@@ -864,6 +885,34 @@ public final class FieldActivity extends Activity implements LocationListener, S
     }
   }
 
+  void fetchSharedPatchesFromServer() {
+    try {
+      SharedPreferences prefs = getSharedPreferences("sync", 0);
+      String url = prefs.getString("url", "").trim().replaceAll("/+$", "");
+      if (url.isEmpty()) return;
+      String token = UploadJob.validIdToken(prefs, false);
+      if (token == null) return;
+      HttpResult res = authedJsonRequest("GET", url + "/patches", token, null);
+      if (res.code == 401) {
+        token = UploadJob.validIdToken(prefs, true);
+        if (token != null) {
+          res = authedJsonRequest("GET", url + "/patches", token, null);
+        }
+      }
+      if (res.code >= 200 && res.code < 300 && res.body != null) {
+        JSONArray arr = new JSONArray(res.body);
+        String serialized = arr.toString();
+        prefs.edit().putString("shared_patches_cache", serialized).apply();
+        js(
+            "if (typeof onSharedPatchesLoaded === 'function') onSharedPatchesLoaded("
+                + serialized
+                + ");");
+      }
+    } catch (Exception e) {
+      android.util.Log.w("Fieldbook", "Shared patches fetch failed", e);
+    }
+  }
+
   static String extractError(String body, String fallback) {
     try {
       String msg = new JSONObject(body).optString("error", "").trim();
@@ -887,7 +936,8 @@ public final class FieldActivity extends Activity implements LocationListener, S
             .remove("provider")
             .remove("expires_at")
             .remove("pending_state")
-            .remove("pending_url");
+            .remove("pending_url")
+            .remove("shared_patches_cache");
     if (markFreshSignOut) ed.putBoolean("signed_out_fresh", true);
     else ed.remove("signed_out_fresh");
     ed.apply();

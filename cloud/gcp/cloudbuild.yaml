@@ -13,8 +13,14 @@ steps:
       - '--image=${_IMAGE}'
       - '--region=${_REGION}'
       - '--service-account=${_SERVICE_ACCOUNT}'
-      - '--set-env-vars=FIELD_BUCKET=${_BUCKET},FIREBASE_PROJECT_ID=${PROJECT_ID}'
+      - '--set-env-vars=FIELD_BUCKET=${_BUCKET},FIREBASE_PROJECT_ID=${PROJECT_ID},FIREBASE_API_KEY=${_FIREBASE_API_KEY},FIREBASE_AUTH_DOMAIN=${_FIREBASE_AUTH_DOMAIN},FIREBASE_APP_ID=${_FIREBASE_APP_ID},FIRESTORE_DATABASE=${_FIRESTORE_DATABASE},GOOGLE_MAPS_CLIENT_KEY=${_GOOGLE_MAPS_CLIENT_KEY}'
       - '--allow-unauthenticated'
       - '--quiet'
 substitutions:
   _REGION: asia-south1
+  _BUCKET: ''
+  _FIREBASE_API_KEY: ''
+  _FIREBASE_AUTH_DOMAIN: ''
+  _FIREBASE_APP_ID: ''
+  _FIRESTORE_DATABASE: ''
+  _GOOGLE_MAPS_CLIENT_KEY: ''

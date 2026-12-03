@@ -89,6 +89,20 @@
           "type": "number",
           "description": "Patch longitude in decimal degrees (-180 to 180)."
         },
+        "accuracy": {
+          "type": "number",
+          "description": "Latest horizontal GPS accuracy radius in meters (0-1000000)."
+        },
+        "latestVisitId": {
+          "type": "string",
+          "description": "UUID of the most recent visit recorded on this patch.",
+          "maxLength": 64
+        },
+        "lastAppliedVisitId": {
+          "type": "string",
+          "description": "UUID of the visit atomically applied to update this patch summary.",
+          "maxLength": 64
+        },
         "visitCount": {
           "type": "integer",
           "description": "Total number of recorded visits for this patch."
@@ -256,7 +270,7 @@
     },
     "/patches/{patchId}": {
       "schema": "Patch",
-      "description": "Aggregated metadata for each surveyed Lantana patch scoped to ownerId (or admin)."
+      "description": "Shared non-PII ecological patch locations and summaries readable by all authenticated researchers and updated atomically alongside new visits."
     },
     "/visits/{visitId}": {
       "schema": "Visit",

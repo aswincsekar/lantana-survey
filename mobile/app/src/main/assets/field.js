@@ -425,9 +425,8 @@ function startFirestoreListeners(user) {
   const visitsQuery = isAdmin
     ? visitsRef
     : firebaseFs.query(visitsRef, firebaseFs.where("ownerId", "==", user.uid));
-  const patchesQuery = isAdmin
-    ? patchesRef
-    : firebaseFs.query(patchesRef, firebaseFs.where("ownerId", "==", user.uid));
+  /* Shared non-PII patch locations are visible to all authenticated researchers on the map. */
+  const patchesQuery = patchesRef;
 
   unsubVisits = firebaseFs.onSnapshot(
     visitsQuery,
@@ -436,7 +435,11 @@ function startFirestoreListeners(user) {
         .map((d) => d.data())
         .sort((a, b) => (b.at || 0) - (a.at || 0));
       if (currentPage === "journal") home();
-      else if (currentPage === "map") map();
+      else if (currentPage === "map") {
+        records = firestoreVisits;
+        currentPatchSummaries = mergePatchSummaries(records, firestorePatches);
+        refreshPatchMatchUi(false);
+      }
     },
     (err) => {
       try {
@@ -449,6 +452,13 @@ function startFirestoreListeners(user) {
     patchesQuery,
     (snap) => {
       firestorePatches = snap.docs.map((d) => d.data());
+      if (currentPage === "map") {
+        currentPatchSummaries = mergePatchSummaries(records, firestorePatches);
+        refreshPatchMatchUi(false);
+      } else if (currentPage === "physmap") {
+        currentPatchSummaries = mergePatchSummaries(records, firestorePatches);
+        refreshPhysicalMapUi();
+      }
     },
     (err) => {
       try {
@@ -456,6 +466,51 @@ function startFirestoreListeners(user) {
       } catch (_) {}
     },
   );
+}
+
+async function listSharedPatches() {
+  if (phone) {
+    let cached = [];
+    if (typeof Field.sharedPatches === "function") {
+      try {
+        cached = JSON.parse(Field.sharedPatches());
+      } catch (_) {
+        cached = [];
+      }
+    }
+    if (typeof Field.refreshSharedPatches === "function") {
+      try {
+        Field.refreshSharedPatches();
+      } catch (_) {}
+    }
+    return Array.isArray(cached) ? cached : [];
+  }
+  if (firestorePatches && firestorePatches.length) return firestorePatches;
+  if (firebaseDb && firebaseFs && authUser) {
+    try {
+      const snap = await firebaseFs.getDocs(
+        firebaseFs.collection(firebaseDb, "patches"),
+      );
+      firestorePatches = snap.docs.map((d) => d.data());
+      return firestorePatches;
+    } catch (err) {
+      handleFirestoreError(err, "list", "patches");
+    }
+  }
+  try {
+    const remote = await api("/patches");
+    return Array.isArray(remote) ? remote : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function onSharedPatchesLoaded(patches) {
+  if (!Array.isArray(patches)) return;
+  firestorePatches = patches;
+  currentPatchSummaries = mergePatchSummaries(records, firestorePatches);
+  if (currentPage === "map") refreshPatchMatchUi(false);
+  else if (currentPage === "physmap") refreshPhysicalMapUi();
 }
 
 async function list() {
@@ -2209,7 +2264,7 @@ function formatDistance(meters) {
 
 function summarizePatches(visits) {
   const byPatch = new Map();
-  for (const v of visits) {
+  for (const v of visits || []) {
     if (v.lat == null || v.lon == null) continue;
     const key = v.patch || v.id;
     const existing = byPatch.get(key);
@@ -2221,17 +2276,21 @@ function summarizePatches(visits) {
         lon: Number(v.lon),
         accuracy: v.accuracy != null ? Number(v.accuracy) : null,
         latestVisit: v,
+        hasOwnVisit: true,
+        ownerId: v.ownerId || "",
         latestPhase: v.phase,
         latestIdentity: (v.photoCheck || v).identity || "unidentified",
         latestCover: !v.photoCheck && v.cover != null ? Number(v.cover) : null,
         visitCount: 1,
+        updatedAt: Number(v.at || 0),
         visits: [v],
       });
     } else {
       existing.visitCount += 1;
       existing.visits.push(v);
-      if ((v.at || 0) > (existing.latestVisit.at || 0)) {
+      if ((v.at || 0) > (existing.updatedAt || 0)) {
         existing.latestVisit = v;
+        existing.updatedAt = Number(v.at || 0);
         existing.lat = Number(v.lat);
         existing.lon = Number(v.lon);
         existing.accuracy = v.accuracy != null ? Number(v.accuracy) : existing.accuracy;
@@ -2242,7 +2301,56 @@ function summarizePatches(visits) {
     }
   }
   return Array.from(byPatch.values()).sort(
-    (a, b) => (b.latestVisit.at || 0) - (a.latestVisit.at || 0),
+    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0),
+  );
+}
+
+function mergePatchSummaries(visits, sharedPatches) {
+  const byPatch = new Map();
+  for (const summary of summarizePatches(visits)) {
+    byPatch.set(summary.patch, summary);
+  }
+  for (const sp of sharedPatches || []) {
+    if (!sp || sp.lat == null || sp.lon == null) continue;
+    const key = sp.patch || sp.id;
+    if (!key) continue;
+    const spUpdatedAt = Number(sp.updatedAt || sp.firstObservedAt || 0);
+    const spCount = Math.max(1, Number(sp.visitCount || 1));
+    const existing = byPatch.get(key);
+    if (!existing) {
+      byPatch.set(key, {
+        patch: key,
+        label: patchName({ patch: key }),
+        lat: Number(sp.lat),
+        lon: Number(sp.lon),
+        accuracy: sp.accuracy != null ? Number(sp.accuracy) : null,
+        latestVisit: null,
+        hasOwnVisit: false,
+        ownerId: sp.ownerId || "",
+        latestPhase: sp.latestPhase || "Baseline",
+        latestIdentity: sp.latestIdentity || "legacy",
+        latestCover: sp.latestCover != null ? Number(sp.latestCover) : null,
+        visitCount: spCount,
+        updatedAt: spUpdatedAt,
+        visits: [],
+      });
+    } else {
+      existing.visitCount = Math.max(existing.visitCount, spCount);
+      if (spUpdatedAt > (existing.updatedAt || 0)) {
+        existing.updatedAt = spUpdatedAt;
+        existing.lat = Number(sp.lat);
+        existing.lon = Number(sp.lon);
+        existing.accuracy =
+          sp.accuracy != null ? Number(sp.accuracy) : existing.accuracy;
+        existing.latestPhase = sp.latestPhase || existing.latestPhase;
+        existing.latestIdentity = sp.latestIdentity || existing.latestIdentity;
+        existing.latestCover =
+          sp.latestCover != null ? Number(sp.latestCover) : existing.latestCover;
+      }
+    }
+  }
+  return Array.from(byPatch.values()).sort(
+    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0),
   );
 }
 
@@ -2374,25 +2482,32 @@ function renderSelectedPatchCard(selected) {
   patchCard._distEl = distEl;
 
   const acts = el("div", undefined, "gm-patch-card-actions");
-  const openBtn = button(
-    acts,
-    t("map_card_open_visit"),
-    (e) => {
-      e.stopPropagation();
-      detail(selected.latestVisit.id);
-    },
-    "m3-btn-tonal",
-  );
-  openBtn.setAttribute("aria-label", t("map_card_open_visit") + " · " + selected.label);
+  if (selected.latestVisit && selected.latestVisit.id) {
+    const openBtn = button(
+      acts,
+      t("map_card_open_visit"),
+      (e) => {
+        e.stopPropagation();
+        detail(selected.latestVisit.id);
+      },
+      "m3-btn-tonal",
+    );
+    openBtn.setAttribute("aria-label", t("map_card_open_visit") + " · " + selected.label);
+  }
 
   if (phone) {
     const nextStage = nextFollowUpStage(selected.latestPhase);
+    const targetPatch = selected.hasOwnVisit ? selected.patch : "";
     button(
       acts,
       t("map_card_followup"),
       (e) => {
         e.stopPropagation();
-        Field.scan(selected.patch, nextStage, selected.latestVisit.id);
+        Field.scan(
+          targetPatch,
+          nextStage,
+          selected.latestVisit ? selected.latestVisit.id : "",
+        );
       },
       "m3-btn-filled",
     );
@@ -2406,7 +2521,7 @@ function renderSelectedPatchCard(selected) {
             selected.lat,
             selected.lon,
             selected.accuracy || 10,
-            selected.patch,
+            targetPatch,
             nextStage,
           );
         },
@@ -2610,10 +2725,16 @@ function refreshPatchMatchUi(shouldPan) {
         stages.append(opt);
       }
       acts.append(stages);
+      const matchedTargetPatch = matched.hasOwnVisit ? matched.patch : "";
       button(
         acts,
         t("map_btn_match_scan"),
-        () => Field.scan(matched.patch, stages.value, matched.latestVisit.id),
+        () =>
+          Field.scan(
+            matchedTargetPatch,
+            stages.value,
+            matched.latestVisit ? matched.latestVisit.id : "",
+          ),
         "m3-btn-filled",
       );
       if (activeRefPos && typeof Field.pickAt === "function") {
@@ -2625,19 +2746,21 @@ function refreshPatchMatchUi(shouldPan) {
               activeRefPos.lat,
               activeRefPos.lng,
               activeRefPos.accuracy || 10,
-              matched.patch,
+              matchedTargetPatch,
               stages.value,
             ),
           "m3-btn-tonal",
         );
       }
     }
-    button(
-      acts,
-      t("map_btn_open_history"),
-      () => detail(matched.latestVisit.id),
-      "m3-btn-text",
-    );
+    if (matched.latestVisit && matched.latestVisit.id) {
+      button(
+        acts,
+        t("map_btn_open_history"),
+        () => detail(matched.latestVisit.id),
+        "m3-btn-text",
+      );
+    }
     if (pinnedPosition) {
       button(
         acts,
@@ -2704,7 +2827,7 @@ function refreshPatchMatchUi(shouldPan) {
           if (mapUiRefs && mapUiRefs.mapWrap) {
             mapUiRefs.mapWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
           }
-        } else {
+        } else if (topCandidate.latestVisit && topCandidate.latestVisit.id) {
           detail(topCandidate.latestVisit.id);
         }
       },
@@ -2798,7 +2921,7 @@ function refreshPatchMatchUi(shouldPan) {
           if (mapUiRefs && mapUiRefs.mapWrap) {
             mapUiRefs.mapWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
           }
-        } else {
+        } else if (p.latestVisit && p.latestVisit.id) {
           detail(p.latestVisit.id);
         }
       },
@@ -2819,8 +2942,12 @@ function refreshPatchMatchUi(shouldPan) {
         "row-phase",
       ),
     );
+    const updatedTs = p.updatedAt || (p.latestVisit && p.latestVisit.at) || 0;
     const subText =
-      p.lat.toFixed(5) + ", " + p.lon.toFixed(5) + " · " + time(p.latestVisit);
+      p.lat.toFixed(5) +
+      ", " +
+      p.lon.toFixed(5) +
+      (updatedTs ? " · " + time({ at: updatedTs }) : "");
     info.append(titleRow, el("small", subText));
 
     const metric = el("span", undefined, "metric");
@@ -3149,10 +3276,15 @@ async function map() {
   };
 
   try {
-    const [allVisits, cfg] = await Promise.all([list(), fetchMapsConfig()]);
+    const [allVisits, sharedPatches, cfg] = await Promise.all([
+      list(),
+      listSharedPatches(),
+      fetchMapsConfig(),
+    ]);
     if (currentPage !== "map") return;
     records = allVisits;
-    currentPatchSummaries = summarizePatches(records);
+    firestorePatches = sharedPatches;
+    currentPatchSummaries = mergePatchSummaries(records, sharedPatches);
 
     /* Seed initial native GPS fix if permission is already granted on Android */
     if (phone && typeof Field.currentPosition === "function") {
@@ -3693,9 +3825,13 @@ function findOwnedMatchingPatch(lat, lng, radiusM) {
   let bestDist = Infinity;
   for (const p of currentPatchSummaries) {
     if (p.lat == null || p.lon == null) continue;
-    /* On Web Firestore, only append to an existing patch owned by the caller */
-    if (!phone && authUser && p.latestVisit && p.latestVisit.ownerId) {
-      if (p.latestVisit.ownerId !== authUser.uid) continue;
+    /* Only attach to patches owned by the current researcher (or any patch for admins). */
+    if (phone) {
+      if (!p.hasOwnVisit) continue;
+    } else if (authUser && !isCurrentUserAdmin()) {
+      const ownerId = p.ownerId || (p.latestVisit && p.latestVisit.ownerId) || "";
+      if (ownerId && ownerId !== authUser.uid) continue;
+      if (!ownerId && !p.hasOwnVisit) continue;
     }
     const d = haversineMeters(lat, lng, p.lat, p.lon);
     if (d <= radiusM && d < bestDist) {
@@ -4066,11 +4202,12 @@ async function physicalMapImport() {
   main.append(step1);
 
   if (!pmImage) {
-    /* Preload existing patches in the background so matching is instant once image loads */
+    /* Preload existing & shared patches in the background so matching is instant once image loads */
     try {
-      const all = await list();
+      const [all, shared] = await Promise.all([list(), listSharedPatches()]);
       records = all;
-      currentPatchSummaries = summarizePatches(records);
+      firestorePatches = shared;
+      currentPatchSummaries = mergePatchSummaries(records, shared);
     } catch (_) {}
     return;
   }
@@ -4325,10 +4462,15 @@ async function physicalMapImport() {
   refreshPhysicalMapUi();
 
   try {
-    const [allVisits, cfg] = await Promise.all([list(), fetchMapsConfig()]);
+    const [allVisits, sharedPatches, cfg] = await Promise.all([
+      list(),
+      listSharedPatches(),
+      fetchMapsConfig(),
+    ]);
     if (currentPage !== "physmap") return;
     records = allVisits;
-    currentPatchSummaries = summarizePatches(records);
+    firestorePatches = sharedPatches;
+    currentPatchSummaries = mergePatchSummaries(records, sharedPatches);
 
     if (!cfg || !cfg.apiKey) {
       pmMapError =
