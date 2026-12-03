@@ -1,4 +1,7 @@
 .git
+.env
+.env.*
+node_modules/
 #!include:.gitignore
 data/
 docs/

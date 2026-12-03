@@ -8,6 +8,10 @@ local.properties
 .DS_Store
 .env
 .env.*
+!.env.example
+firebase-applet-config.json
+.firebaserc
+node_modules/
 *.jks
 *.pem
 *.sqlite*

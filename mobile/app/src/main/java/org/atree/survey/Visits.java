@@ -85,6 +85,23 @@ final class Visits extends SQLiteOpenHelper {
     }
   }
 
+  java.util.List<String> pendingIds() {
+    java.util.ArrayList<String> ids = new java.util.ArrayList<>();
+    try (Cursor c =
+        getReadableDatabase()
+            .rawQuery("SELECT id FROM visits WHERE synced=0 ORDER BY at DESC", null)) {
+      while (c.moveToNext()) ids.add(c.getString(0));
+    }
+    return ids;
+  }
+
+  int pendingCount() {
+    try (Cursor c =
+        getReadableDatabase().rawQuery("SELECT COUNT(*) FROM visits WHERE synced=0", null)) {
+      return c.moveToFirst() ? c.getInt(0) : 0;
+    }
+  }
+
   void acknowledged(String id) {
     getWritableDatabase().execSQL("UPDATE visits SET synced=1 WHERE id=?", new Object[] {id});
   }

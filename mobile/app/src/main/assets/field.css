@@ -5,176 +5,1067 @@
   font-weight: 100 900;
   font-display: swap;
 }
-* {
-  box-sizing: border-box;
+
+/* ==========================================================================
+   Google Material Design 3 (M3) Design Tokens — Google Blue (#0B57D0)
+   Exact Google Workspace / Android 15 Material You color, shape & type roles
+   https://m3.material.io/styles/color/roles
+   ========================================================================== */
+:root {
+  /* M3 Primary & Accent Roles (Google Blue) */
+  --md-sys-color-primary: #0b57d0;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #d3e3fd;
+  --md-sys-color-on-primary-container: #041e49;
+
+  --md-sys-color-secondary: #00639b;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #c2e7ff;
+  --md-sys-color-on-secondary-container: #001d35;
+
+  --md-sys-color-tertiary: #146c2e;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #c4eed0;
+  --md-sys-color-on-tertiary-container: #072711;
+
+  --md-sys-color-error: #b3261e;
+  --md-sys-color-on-error: #ffffff;
+  --md-sys-color-error-container: #f9dedc;
+  --md-sys-color-on-error-container: #410e0b;
+
+  /* M3 Neutral & Tonal Surface Hierarchy (Google Workspace / Pixel Light) */
+  --md-sys-color-surface: #ffffff;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f8fafd;
+  --md-sys-color-surface-container: #f0f4f9;
+  --md-sys-color-surface-container-high: #e9eef6;
+  --md-sys-color-surface-container-highest: #dde3ea;
+  --md-sys-color-on-surface: #1f1f1f;
+  --md-sys-color-on-surface-variant: #444746;
+  --md-sys-color-outline: #747775;
+  --md-sys-color-outline-variant: #c4c7c5;
+  --md-sys-color-divider: #e0e2e0;
+
+  --md-sys-color-inverse-surface: #303030;
+  --md-sys-color-inverse-on-surface: #f2f2f2;
+  --md-sys-color-inverse-primary: #a8c7fa;
+
+  /* M3 State Layer Tokens */
+  --md-sys-state-hover-primary: rgba(11, 87, 208, 0.08);
+  --md-sys-state-pressed-primary: rgba(11, 87, 208, 0.12);
+  --md-sys-state-hover-on-surface: rgba(31, 31, 31, 0.06);
+
+  /* M3 Shape Scale */
+  --md-sys-shape-corner-extra-small: 4px;
+  --md-sys-shape-corner-small: 8px;
+  --md-sys-shape-corner-medium: 12px;
+  --md-sys-shape-corner-large: 16px;
+  --md-sys-shape-corner-extra-large: 28px;
+  --md-sys-shape-corner-full: 9999px;
+
+  /* M3 Elevation Levels */
+  --md-sys-elevation-1:
+    0 1px 2px rgba(0, 0, 0, 0.12), 0 1px 3px 1px rgba(0, 0, 0, 0.06);
+  --md-sys-elevation-2:
+    0 1px 2px rgba(0, 0, 0, 0.14), 0 2px 6px 2px rgba(0, 0, 0, 0.08);
+  --md-sys-elevation-3:
+    0 4px 8px 3px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.16);
+
+  /* M3 Motion */
+  --md-sys-motion-standard: cubic-bezier(0.2, 0, 0, 1);
 }
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
 body {
   margin: 0;
-  background: #f8faff;
-  color: #202124;
+  padding: 0;
+  min-height: 100%;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
   font:
-    16px/1.48 "Google Sans",
+    400 14px/20px "Google Sans",
     Roboto,
-    Arial,
+    "Noto Sans",
+    "Noto Sans Devanagari",
+    "Noto Sans Gujarati",
+    "Noto Sans Tamil",
+    "Noto Sans Telugu",
+    "Noto Sans Kannada",
+    system-ui,
+    -apple-system,
     sans-serif;
+  letter-spacing: 0.15px;
+  -webkit-font-smoothing: antialiased;
 }
-header,
-main,
-nav {
-  max-width: 850px;
-  margin: auto;
+
+[hidden] {
+  display: none !important;
 }
-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border-bottom: 1px solid #d8dfe9;
-  padding: 12px 20px;
-}
-header strong {
-  font:
-    600 24px "Google Sans",
-    Roboto,
-    sans-serif;
-}
-header span,
-small {
-  font-size: 13px;
-  color: #454b55;
-}
-main {
-  padding: 22px 18px 84px;
-}
+
+/* ==========================================================================
+   M3 Typography Scale (Google Sans)
+   ========================================================================== */
 h1,
 h2,
 h3,
 p {
-  margin: 0 0 12px;
+  margin: 0;
 }
-h1,
+
+h1 {
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--md-sys-color-on-surface);
+}
+
 h2 {
-  font:
-    500 34px/1.15 "Google Sans",
-    Roboto,
-    sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  color: var(--md-sys-color-on-surface-variant);
 }
-h2 {
-  font-size: 25px;
-  padding-top: 16px;
-}
+
 h3 {
-  font-size: 17px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  color: var(--md-sys-color-on-surface);
 }
+
+.sub {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+small {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.25px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
 button,
-select,
-input {
+input,
+select {
   font: inherit;
 }
-button,
-select {
-  border: 1px solid #aab3c2;
-  background: #ffffff;
-  color: #202124;
-  border-radius: 24px;
-  padding: 10px 14px;
+
+/* ==========================================================================
+   M3 Top App Bar (64dp height, surface -> surface-container #F0F4F9 on scroll)
+   ========================================================================== */
+.m3-top-app-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  height: 64px;
+  background: var(--md-sys-color-surface);
+  transition: background-color 0.2s var(--md-sys-motion-standard);
+}
+
+.m3-top-app-bar.scrolled {
+  background: var(--md-sys-color-surface-container);
+}
+
+.m3-top-app-bar-inner {
+  max-width: 880px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.m3-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.m3-brand img {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--md-sys-shape-corner-small);
+  flex-shrink: 0;
+}
+
+.m3-top-title {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--md-sys-color-on-surface);
+}
+
+/* Google Account Pill Chip in Top App Bar */
+.m3-account-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  max-width: 52%;
+  padding: 0 14px 0 6px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m3-account-chip:hover {
+  background: var(--md-sys-color-surface-container);
+}
+
+.m3-account-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Main Container
+   ========================================================================== */
+main {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 8px 16px 156px;
+}
+
+main.auth-layout {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ==========================================================================
+   M3 Buttons (40dp height, corner-full pill, label-large 14px/500)
+   ========================================================================== */
+button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 24px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 1px solid var(--md-sys-color-outline);
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.15s var(--md-sys-motion-standard),
+    box-shadow 0.15s var(--md-sys-motion-standard),
+    border-color 0.15s var(--md-sys-motion-standard);
+}
+
+button:hover:not(:disabled) {
+  background: var(--md-sys-state-hover-primary);
+}
+
+button:active:not(:disabled) {
+  background: var(--md-sys-state-pressed-primary);
+}
+
+button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+button svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+  flex-shrink: 0;
+}
+
+/* M3 Filled Button */
+.btn-primary,
+.m3-btn-filled,
+.primary {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+}
+
+.btn-primary:hover:not(:disabled),
+.m3-btn-filled:hover:not(:disabled),
+.primary:hover:not(:disabled) {
+  background: #0842a0;
+  box-shadow: var(--md-sys-elevation-1);
+}
+
+/* M3 Filled Tonal Button */
+.btn-soft,
+.m3-btn-tonal {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: transparent;
+}
+
+.btn-soft:hover:not(:disabled),
+.m3-btn-tonal:hover:not(:disabled) {
+  background: #b0defc;
+  box-shadow: var(--md-sys-elevation-1);
+}
+
+/* M3 Text Button */
+.btn-ghost,
+.m3-btn-text {
+  background: transparent;
+  border-color: transparent;
+  padding: 0 12px;
+  color: var(--md-sys-color-primary);
+}
+
+/* M3 Error Tonal Button */
+.btn-danger,
+.m3-btn-error {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+  border-color: transparent;
+}
+
+.btn-danger:hover:not(:disabled),
+.m3-btn-error:hover:not(:disabled) {
+  background: #f5ccc9;
+}
+
+.btn-block,
+.full-btn {
+  width: 100%;
+  min-height: 44px;
+}
+
+/* M3 Extended FAB (56dp height, 16dp corner-large, Google primary-container) */
+.m3-extended-fab {
+  position: fixed;
+  right: 16px;
+  bottom: 96px;
+  z-index: 25;
+  height: 56px;
+  padding: 0 20px 0 16px;
+  border-radius: var(--md-sys-shape-corner-large);
+  border: 0;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  box-shadow: var(--md-sys-elevation-3);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+}
+
+.m3-extended-fab svg {
+  width: 24px;
+  height: 24px;
+}
+
+.m3-extended-fab:hover:not(:disabled) {
+  background: #c2d7fc;
+  box-shadow: var(--md-sys-elevation-3);
+}
+
+/* ==========================================================================
+   Google M3 Full-Bleed Auth Layout (Zero Floating Card, Zero Box Shadow)
+   Pure Google Accounts / Pixel Setup aesthetic on mobile & split M3 desktop
+   ========================================================================== */
+.auth-shell {
+  flex: 1;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 1fr;
+  background: var(--md-sys-color-surface);
+}
+
+.auth-aside {
+  display: none;
+}
+
+@media (min-width: 880px) {
+  .auth-shell {
+    grid-template-columns: minmax(380px, 44%) 1fr;
+  }
+
+  /* Google M3 Tonal Surface Container Side Panel (clean, calm, authentic Google) */
+  .auth-aside {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 48px 52px;
+    background: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface);
+    border-right: 1px solid var(--md-sys-color-divider);
+  }
+
+  .auth-aside-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .auth-aside-brand img {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--md-sys-shape-corner-small);
+  }
+
+  .auth-aside-brand span {
+    font-size: 20px;
+    font-weight: 500;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .auth-aside-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: var(--md-sys-shape-corner-small);
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    font-size: 12px;
+    font-weight: 500;
+    margin-bottom: 18px;
+  }
+
+  .auth-aside-copy h2 {
+    font-size: 32px;
+    line-height: 40px;
+    font-weight: 400;
+    letter-spacing: 0;
+    color: var(--md-sys-color-on-surface);
+    margin-bottom: 14px;
+  }
+
+  .auth-aside-copy p {
+    font-size: 15px;
+    line-height: 24px;
+    color: var(--md-sys-color-on-surface-variant);
+    max-width: 400px;
+  }
+
+  .auth-aside-specs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    padding-top: 24px;
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  .auth-aside-specs b {
+    display: block;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--md-sys-color-on-surface);
+    margin-bottom: 2px;
+  }
+
+  .auth-aside-specs span {
+    font-size: 12px;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+}
+
+.auth-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 100dvh;
+  padding: 20px 24px 28px;
+  background: var(--md-sys-color-surface);
+}
+
+@media (min-width: 880px) {
+  .auth-main {
+    padding: 36px 56px;
+  }
+}
+
+.auth-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+}
+
+.auth-mobile-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.auth-mobile-brand img {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--md-sys-shape-corner-small);
+}
+
+.auth-mobile-brand span {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 400;
+  color: var(--md-sys-color-on-surface);
+}
+
+@media (min-width: 880px) {
+  .auth-mobile-brand {
+    visibility: hidden;
+  }
+}
+
+.auth-endpoint-btn {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 12px;
+  border-color: var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.auth-endpoint-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.auth-body {
+  width: 100%;
+  max-width: 400px;
+  margin: auto;
+  padding: 24px 0;
+}
+
+.auth-heading {
+  margin-bottom: 22px;
+}
+
+.auth-heading h1 {
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 400;
+  margin-bottom: 6px;
+}
+
+/* M3 Primary Tabs (48dp touch height, 3dp rounded active indicator bar) */
+.m3-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--md-sys-color-divider);
+  margin-bottom: 24px;
+}
+
+.m3-tab {
+  position: relative;
+  height: 46px;
+  min-height: 46px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.m3-tab:hover:not(:disabled) {
+  background: var(--md-sys-state-hover-on-surface);
+  color: var(--md-sys-color-on-surface);
+}
+
+.m3-tab[aria-selected="true"] {
+  color: var(--md-sys-color-primary);
+}
+
+.m3-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--md-sys-color-primary);
+}
+
+/* ==========================================================================
+   M3 Outlined Text Fields (56dp height, 4dp corner-extra-small, Google spec)
+   ========================================================================== */
+.m3-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.m3-field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m3-outlined-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  background: var(--md-sys-color-surface);
+  transition: border-color 0.15s var(--md-sys-motion-standard);
+}
+
+.m3-outlined-box:focus-within {
+  border-color: var(--md-sys-color-primary);
+  box-shadow: inset 0 0 0 1px var(--md-sys-color-primary);
+}
+
+.m3-outlined-box > label {
+  position: absolute;
+  top: -8px;
+  left: 12px;
+  background: var(--md-sys-color-surface);
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--md-sys-color-on-surface-variant);
+  pointer-events: none;
+}
+
+.m3-outlined-box:focus-within > label {
+  color: var(--md-sys-color-primary);
+  font-weight: 500;
+}
+
+.m3-outlined-box input {
+  width: 100%;
+  height: 54px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  padding: 0 16px;
+  color: var(--md-sys-color-on-surface);
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.m3-outlined-box input::placeholder {
+  color: #747775;
+  opacity: 0.72;
+}
+
+.m3-outlined-box input:focus-visible,
+.m3-outlined-box select:focus-visible {
+  outline: none;
+}
+
+/* Unified M3 Outlined Phone Input (no emoji flags, clean vertical divider) */
+.m3-cc-select {
+  width: 96px;
+  height: 54px;
+  flex-shrink: 0;
+  border: 0;
+  border-right: 1px solid var(--md-sys-color-divider);
+  border-radius: 0;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  padding: 0 8px 0 14px;
+  font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
 }
-button:focus-visible,
-input:focus-visible {
-  outline: 3px solid #174ea6;
+
+.m3-supporting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
 }
-.primary {
-  background: #0b57d0;
-  color: white;
-  border-color: #0b57d0;
+
+.m3-inline-link {
+  min-height: 0;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font-size: 12px;
+  font-weight: 500;
 }
-.hero {
+
+.otp-code-field {
+  text-align: center;
+  font-size: 24px !important;
+  font-weight: 500;
+  letter-spacing: 0.42em;
+  font-variant-numeric: tabular-nums;
+}
+
+.m3-otp-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+  border-radius: var(--md-sys-shape-corner-medium);
+  padding: 8px 8px 8px 16px;
+  margin-bottom: 18px;
+  font-size: 14px;
+}
+
+.auth-submit {
+  margin-top: 20px;
+}
+
+.m3-divider {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 22px 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 12px;
+}
+
+.m3-divider::before,
+.m3-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--md-sys-color-divider);
+}
+
+.m3-google-btn {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-weight: 500;
+}
+
+.m3-google-btn:hover:not(:disabled) {
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.auth-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  max-width: 400px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+/* ==========================================================================
+   Botanical Forest-Green Field Journal Hero Banner (shrub.jpg)
+   ========================================================================== */
+.journal-hero {
   position: relative;
-  background: #d3e3fd url(shrub.jpg) right 44% / auto 150% no-repeat;
-  border-radius: 12px;
   overflow: hidden;
-  color: #082e63;
-  padding: 48px 38% 24px 20px;
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  background: #0f3822 url(shrub.jpg) right center / cover no-repeat;
+  color: #ffffff;
+  padding: 26px 22px 22px;
+  margin-bottom: 16px;
 }
-.hero:before {
+
+.journal-hero::before {
   content: "";
   position: absolute;
   inset: 0;
   background: linear-gradient(
-    90deg,
-    #d3e3fd 0%,
-    #d3e3fd 40%,
-    #d3e3fdeb 54%,
-    transparent 84%
+    110deg,
+    rgba(10, 44, 24, 0.94) 0%,
+    rgba(26, 108, 57, 0.82) 56%,
+    rgba(26, 108, 57, 0.34) 100%
   );
 }
-.hero > * {
+
+.journal-hero > * {
   position: relative;
 }
-.hero h1 {
-  font-size: clamp(30px, 6vw, 40px);
-  letter-spacing: -0.035em;
-  margin-bottom: 6px;
+
+.journal-hero h1 {
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 400;
+  color: #ffffff;
+  margin-bottom: 4px;
 }
+
+.journal-hero p {
+  font-size: 14px;
+  line-height: 20px;
+  color: rgba(255, 255, 255, 0.88);
+  margin-bottom: 18px;
+}
+
+.journal-hero-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.journal-hero-tile {
+  background: rgba(216, 243, 224, 0.16);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--md-sys-shape-corner-large);
+  padding: 12px 14px;
+}
+
+.journal-hero-tile b {
+  display: block;
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+.journal-hero-tile small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+/* ==========================================================================
+   M3 Lists, Chips, Tonal Surfaces & Section Headers
+   ========================================================================== */
+.page-head {
+  padding: 8px 0 16px;
+}
+
+.page-head p {
+  margin-top: 4px;
+}
+
+.section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 4px 8px;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  margin: 14px 0;
+  margin: 12px 0;
 }
+
+/* M3 List (Google Drive / Android 15 tonal surface list — clean, unified) */
+.m3-list {
+  background: var(--md-sys-color-surface-container-low);
+  border-radius: var(--md-sys-shape-corner-large);
+  overflow: hidden;
+}
+
 .row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  column-gap: 12px;
+  gap: 16px;
   width: 100%;
-  text-align: left;
-  background: transparent;
+  min-height: 72px;
+  padding: 12px 16px;
   border: 0;
-  border-bottom: 1px solid #d8dfe9;
+  border-bottom: 1px solid var(--md-sys-color-divider);
   border-radius: 0;
-  padding: 13px 0;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  text-align: left;
+  white-space: normal;
 }
-.row b,
-.row > span:first-child small {
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.row:hover:not(:disabled) {
+  background: var(--md-sys-color-surface-container);
+}
+
+.row-main {
+  min-width: 0;
+}
+
+.row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+}
+
+.row-phase {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.row-main small {
   display: block;
+  margin-top: 2px;
 }
+
 .metric {
-  max-width: 42%;
-  text-align: right;
-  color: #454b55;
-  font-size: 0.8125rem;
-  line-height: 1.35;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
 }
-.metric small {
-  font-size: 0.75rem;
-}
+
 .cover-value {
-  color: #202124;
-  font-size: 0.9375rem;
+  font-size: 15px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface);
+}
+
+/* M3 Chips (8dp corner-small per M3 spec) */
+.m3-status-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--md-sys-shape-corner-small);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
   white-space: nowrap;
 }
-.sub {
-  color: #505968;
+
+.chip-confirmed {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
 }
-.sheet {
-  padding: 15px 0;
-  border-bottom: 1px solid #d1d9e6;
+
+.chip-possible {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
 }
+
+.chip-neutral {
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.empty-state {
+  background: var(--md-sys-color-surface-container-low);
+  border-radius: var(--md-sys-shape-corner-large);
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 14px;
+}
+
+/* ==========================================================================
+   M3 Detail, Metrics, Map & Account Views
+   ========================================================================== */
+.breadcrumb-bar {
+  margin-bottom: 8px;
+}
+
+.m3-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.m3-metric-tile {
+  background: var(--md-sys-color-surface-container);
+  border-radius: var(--md-sys-shape-corner-large);
+  padding: 14px 16px;
+}
+
+.m3-metric-tile.accent {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.m3-metric-tile small {
+  display: block;
+  color: inherit;
+  opacity: 0.82;
+}
+
+.m3-metric-tile strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
 .photo {
   position: relative;
   overflow: hidden;
-  border-radius: 8px;
-  background: #182331;
-  min-height: 48px;
+  border-radius: var(--md-sys-shape-corner-large);
+  background: #1f1f1f;
+  margin-top: 12px;
 }
+
 .photo img {
   width: 100%;
   display: block;
 }
+
 .photo img.mask,
 .photo img.ghost {
   position: absolute;
@@ -182,160 +1073,1048 @@ input:focus-visible {
   width: 100%;
   height: 100%;
 }
+
 .ghost {
   opacity: 0.25;
   object-fit: contain;
 }
-.screen {
-  max-width: 540px;
-  margin: auto;
+
+.m3-tonal-section {
+  background: var(--md-sys-color-surface-container-low);
+  border-radius: var(--md-sys-shape-corner-large);
+  padding: 18px 20px;
+  margin: 14px 0;
 }
-.numbers {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin: 16px 0;
+
+.m3-tonal-section h3 {
+  margin-bottom: 6px;
 }
-.numbers b {
-  display: block;
-  font-size: 1.25rem;
-  line-height: 1.3;
-  font-weight: 500;
-}
-.hint {
-  background: #e8f0fe;
-  border-left: 3px solid #4285f4;
-  padding: 10px 12px;
-}
-.progress {
-  height: 5px;
-  background: #d3e3fd;
-}
-.progress i {
-  display: block;
-  height: 100%;
-  background: #1a73e8;
-}
-.map {
-  width: 100%;
-  height: auto;
-  border-radius: 8px;
-  background: #eff5ff;
-  border: 1px solid #c6d6f3;
-}
-.map line {
-  stroke: #c5d4e5;
-  stroke-width: 1;
-}
-.map circle {
-  fill: #1a73e8;
-  stroke: white;
-  stroke-width: 2;
-}
-.map text {
-  font:
-    12px "Google Sans",
-    Roboto,
-    Arial;
-  fill: #243247;
-}
+
 .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 12px;
+  margin: 12px 0 8px;
 }
-.pair img {
+
+.pair .photo {
+  margin-top: 0;
+}
+
+.map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 12px;
+}
+
+.map-head h1 {
+  font-size: 24px;
+  line-height: 30px;
+}
+
+.map-radius-pill {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.map-wrap {
+  position: relative;
+  margin: 0 0 14px;
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  overflow: hidden;
+  border: 1px solid var(--md-sys-color-divider);
+  box-shadow: var(--md-sys-elevation-1);
+}
+
+.gm-canvas {
   width: 100%;
-  border-radius: 6px;
+  height: 420px;
+  background: var(--md-sys-color-surface-container);
 }
-nav {
+
+/* Floating Google Maps M3 HUD Controls (Directly overlaid on the map) */
+.gm-hud-top {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.gm-hud-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 54px);
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: var(--md-sys-elevation-2);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+
+.gm-hud-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-hud-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #747775;
+}
+
+.gm-hud-dot.live {
+  background: #1a73e8;
+  box-shadow: 0 0 0 3px rgba(26, 115, 232, 0.24);
+}
+
+.gm-hud-dot.pinned {
+  background: #6750a4;
+  box-shadow: 0 0 0 3px rgba(103, 80, 164, 0.22);
+}
+
+.gm-circle-btn {
+  pointer-events: auto;
+  width: 42px;
+  height: 42px;
+  min-height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: var(--md-sys-elevation-2);
+  flex-shrink: 0;
+}
+
+.gm-circle-btn:hover:not(:disabled) {
+  background: #ffffff;
+  box-shadow: var(--md-sys-elevation-3);
+}
+
+.gm-circle-btn.locate-btn {
+  width: 46px;
+  height: 46px;
+  min-height: 46px;
+  color: var(--md-sys-color-primary);
+}
+
+.gm-circle-btn svg {
+  width: 22px;
+  height: 22px;
+}
+
+.gm-fab-stack {
+  position: absolute;
+  right: 12px;
+  bottom: 24px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+  transition: bottom 0.2s var(--md-sys-motion-standard);
+}
+
+.map-wrap.has-patch-card .gm-fab-stack {
+  bottom: 166px;
+}
+
+/* Floating M3 Selected Patch Card (native DOM overlay above map canvas) */
+.gm-patch-card {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 9;
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-radius: 20px;
+  border: 1px solid var(--md-sys-color-divider);
+  padding: 14px 16px;
+  box-shadow: var(--md-sys-elevation-3);
+}
+
+.gm-patch-card[hidden] {
+  display: none;
+}
+
+.gm-patch-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.gm-patch-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.gm-patch-card-title h4 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+}
+
+.gm-patch-card-close {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+  flex-shrink: 0;
+}
+
+.gm-patch-card-close:hover:not(:disabled) {
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.gm-patch-card-close svg {
+  width: 18px;
+  height: 18px;
+}
+
+.gm-patch-card-meta {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.gm-patch-card-dist {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-primary);
+}
+
+.gm-patch-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.gm-patch-card-actions button {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+
+.gm-live-pill {
+  pointer-events: auto;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--md-sys-color-on-surface-variant);
+  box-shadow: var(--md-sys-elevation-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.gm-live-pill[aria-pressed="true"] {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+/* Floating M3 Map Layers & Match Radius Popover */
+.gm-layers-sheet {
+  position: absolute;
+  top: 62px;
+  right: 12px;
+  z-index: 8;
+  width: min(268px, calc(100% - 24px));
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-radius: 20px;
+  padding: 14px 16px 16px;
+  box-shadow: var(--md-sys-elevation-3);
+}
+
+.gm-sheet-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--md-sys-color-on-surface-variant);
+  margin-bottom: 8px;
+}
+
+.gm-sheet-label + .gm-chip-grid {
+  margin-bottom: 14px;
+}
+
+.gm-chip-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.gm-radius-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.m3-filter-chip {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.m3-filter-chip[aria-pressed="true"] {
+  background: var(--md-sys-color-secondary-container);
+  border-color: transparent;
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+/* Google Maps Live Position Pulsing Blue Dot */
+.gm-user-pos {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  pointer-events: none;
+}
+
+.gm-user-core {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #1a73e8;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.gm-user-pulse {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(26, 115, 232, 0.28);
+  animation: gmPulse 2s ease-out infinite;
+}
+
+.gm-user-cone {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  border-left: 14px solid transparent;
+  border-right: 14px solid transparent;
+  border-top: 30px solid rgba(26, 115, 232, 0.32);
+  transform-origin: 50% 100%;
+}
+
+@keyframes gmPulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.7);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.9);
+    opacity: 0;
+  }
+}
+
+/* M3 Patch Match Banner */
+.match-panel {
+  border-radius: var(--md-sys-shape-corner-large);
+  padding: 16px 18px;
+  margin: 12px 0 18px;
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.match-panel.matched {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+.match-panel.matched small,
+.match-panel.matched .sub {
+  color: var(--md-sys-color-on-tertiary-container);
+  opacity: 0.86;
+}
+
+.match-panel.nearby {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.match-panel.nearby small,
+.match-panel.nearby .sub {
+  color: var(--md-sys-color-on-primary-container);
+  opacity: 0.86;
+}
+
+.match-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.chip-matched {
+  background: var(--md-sys-color-tertiary);
+  color: var(--md-sys-color-on-tertiary);
+}
+
+.gm-info-window {
+  font-family: "Google Sans", Roboto, sans-serif;
+  color: #1f1f1f;
+  max-width: 230px;
+  padding: 2px;
+}
+
+.gm-info-window h4 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.gm-info-window p {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: #444746;
+}
+
+.gm-info-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.gm-info-actions button {
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.gm-alert-box {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+  border-radius: var(--md-sys-shape-corner-large);
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.gm-alert-box strong {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.gm-alert-box a {
+  color: inherit;
+  font-weight: 500;
+}
+
+.gm-alert-box code {
+  background: rgba(0, 0, 0, 0.08);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.row-distance {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--md-sys-color-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.row-distance.in-range {
+  color: var(--md-sys-color-tertiary);
+}
+
+/* Google Account & M3 Settings List */
+.m3-account-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  background: var(--md-sys-color-surface-container);
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  padding: 20px 22px;
+  margin-bottom: 20px;
+}
+
+.m3-account-identity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.m3-account-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.m3-danger-box {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+  border-radius: var(--md-sys-shape-corner-large);
+  padding: 18px 20px;
+  margin: 12px 0 16px;
+}
+
+.m3-danger-box h3 {
+  color: var(--md-sys-color-on-error-container);
+  margin-bottom: 6px;
+}
+
+.m3-danger-box p {
+  font-size: 14px;
+  line-height: 20px;
+  margin-bottom: 12px;
+}
+
+.m3-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.m3-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--md-sys-color-divider);
+}
+
+.m3-settings-row:last-child {
+  border-bottom: 0;
+}
+
+.m3-settings-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.m3-settings-row button,
+.m3-settings-row select {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.m3-settings-row button {
+  padding: 0 18px;
+}
+
+.m3-lang-select {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.m3-lang-select:hover {
+  background: var(--md-sys-color-surface-container);
+}
+
+.auth-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.m3-settings-copy b {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+}
+
+.m3-settings-copy small {
+  display: block;
+  margin-top: 2px;
+}
+
+select {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+}
+
+input[type="range"] {
+  width: 100%;
+  accent-color: var(--md-sys-color-primary);
+  margin-top: 8px;
+}
+
+/* M3 Error Banner */
+.alert {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+  padding: 12px 16px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  font-size: 14px;
+  line-height: 20px;
+  margin-top: 16px;
+}
+
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 24px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  margin-top: 10px;
+}
+
+/* ==========================================================================
+   M3 Navigation Bar (80dp height, #F0F4F9 surface-container, 64x32dp pill)
+   Exact Google Gmail / Drive / Android 15 Material 3 spec
+   ========================================================================== */
+.m3-nav-bar {
   position: fixed;
   bottom: 0;
   left: 0;
   right: 0;
-  display: flex;
-  background: #f0f4fa;
-  border-top: 1px solid #d8dfe9;
-  padding: 6px;
-}
-nav button {
-  flex: 1;
-  border: 0;
-  background: transparent;
-  font-size: 14px;
-}
-nav button[aria-current="true"] {
-  background: #c2e7ff;
-  font-weight: bold;
-}
-#notice:not(:empty) {
-  position: fixed;
-  bottom: 72px;
-  background: #25364a;
-  color: white;
-  padding: 12px;
-  left: 5%;
-  right: 5%;
-  border-radius: 8px;
-}
-input {
-  width: 100%;
-  padding: 10px;
-}
-label {
-  display: block;
-  margin: 8px 0;
-}
-a {
-  color: inherit;
-}
-[hidden] {
-  display: none !important;
+  z-index: 30;
+  height: 80px;
+  background: var(--md-sys-color-surface-container);
 }
 
-header strong {
+.m3-nav-bar-inner {
+  max-width: 560px;
+  height: 100%;
+  margin: 0 auto;
   display: flex;
   align-items: center;
-  gap: 10px;
-  letter-spacing: -0.65px;
-}
-header img {
-  border-radius: 11px;
-}
-nav button[aria-current="true"] {
-  color: #0842a0;
-}
-.primary:hover {
-  background: #0842a0;
-}
-.numbers b {
-  font-variant-numeric: tabular-nums;
+  justify-content: space-around;
+  padding: 12px 8px 16px;
 }
 
-.trial-masks {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(98px, 1fr));
+.m3-nav-item {
+  flex: 1;
+  max-width: 168px;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.m3-nav-indicator {
+  width: 64px;
+  height: 32px;
+  border-radius: var(--md-sys-shape-corner-full);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.2s var(--md-sys-motion-standard);
+}
+
+.m3-nav-item:hover .m3-nav-indicator {
+  background: var(--md-sys-state-hover-on-surface);
+}
+
+.m3-nav-item[aria-current="true"] {
+  color: var(--md-sys-color-on-surface);
+}
+
+.m3-nav-item[aria-current="true"] .m3-nav-indicator {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.m3-nav-indicator svg {
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
+}
+
+.m3-nav-label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+}
+
+.m3-nav-item[aria-current="true"] .m3-nav-label {
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   M3 Snackbar (4dp corner-extra-small, inverse-surface #303030)
+   ========================================================================== */
+.m3-snackbar:not(:empty) {
+  position: fixed;
+  bottom: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100% - 32px), 480px);
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  padding: 14px 16px;
+  background: var(--md-sys-color-inverse-surface);
+  color: var(--md-sys-color-inverse-on-surface);
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  box-shadow: var(--md-sys-elevation-3);
+  font-size: 14px;
+  line-height: 20px;
+  z-index: 40;
+}
+
+/* ==========================================================================
+   Physical Map Import & Georeferencing Workspace (Material 3)
+   ========================================================================== */
+.map-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
-.trial-masks figure {
-  margin: 0;
-}
-.trial-masks figcaption {
-  font-size: 14px;
-  margin-bottom: 6px;
-}
-.replay-frame {
-  display: block;
-  max-width: 100%;
-  max-height: 52vh;
-  margin: auto;
+
+.map-import-btn {
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: 12px;
 }
 
-details {
-  margin: 14px 0;
+.pm-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 6px;
 }
-summary {
-  cursor: pointer;
-  padding: 8px 0;
+
+.pm-step-head h3 {
+  margin: 0;
+}
+
+.pm-step2 {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pm-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pm-mode-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pm-banner {
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-size: 13px;
+  line-height: 19px;
   font-weight: 500;
+}
+
+.pm-banner.waiting {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.pm-banner.ready {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+.pm-tool-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pm-mini-btn {
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
+.pm-workspace {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+@media (min-width: 820px) {
+  .pm-workspace {
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+}
+
+.pm-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pm-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pm-pane-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.pm-maptype-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pm-type-chip {
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.pm-canvas-wrap {
+  background: var(--md-sys-color-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-large);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+}
+
+.pm-canvas {
+  display: block;
+  max-width: 100%;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+
+.pm-gmap {
+  width: 100%;
+  height: 380px;
+  border-radius: var(--md-sys-shape-corner-large);
+  overflow: hidden;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.pm-controls-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin: 12px 0 14px;
+}
+
+@media (min-width: 560px) {
+  .pm-controls-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.pm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.pm-field input,
+.pm-field select {
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-size: 14px;
+}
+
+.pm-spot-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--md-sys-shape-corner-medium);
+  overflow: hidden;
+  background: var(--md-sys-color-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  margin-bottom: 14px;
+}
+
+.pm-spot-list .empty {
+  margin: 0;
+  padding: 16px;
+}
+
+.pm-spot-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--md-sys-color-divider);
+}
+
+.pm-spot-row:last-child {
+  border-bottom: 0;
+}
+
+.pm-spot-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--md-sys-color-tertiary);
+  color: var(--md-sys-color-on-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.pm-spot-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.pm-spot-copy b {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface);
+}
+
+.pm-spot-copy small {
+  display: block;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.pm-remove-btn {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 18px;
+  line-height: 1;
+  flex-shrink: 0;
 }

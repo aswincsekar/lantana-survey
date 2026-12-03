@@ -135,7 +135,7 @@ def build():
             "-dname",
             "CN=Android Debug",
         )
-    result = OUT / "vanarekha-debug.apk"
+    result = OUT / "aranyascan-debug.apk"
     run(
         TOOLS / "apksigner",
         "sign",

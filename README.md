@@ -1,4 +1,4 @@
-# Vanarekha
+# AranyaScan
 
 Android field prototype for repeat visits to a Lantana patch. The phone runs a bundled convolutional segmentation model, keeps an offline journal and maps GPS fixes on a north-up metric grid. Capture, inference and reading past visits work without signing in or downloading a model.
 
@@ -14,7 +14,7 @@ Android field prototype for repeat visits to a Lantana patch. The phone runs a b
 
 ## Try the pilot
 
-Install the signed debug APK from `build/vanarekha-debug.apk` on Android 9 or newer. Under **Connection → Test model on sample photo**, the phone runs the actual model on a public training photograph without creating a visit. **Import photo** analyses a local photograph and saves it. Imported images have no location attached.
+Install the signed debug APK from `build/aranyascan-debug.apk` on Android 9 or newer. Under **Connection → Test model on sample photo**, the phone runs the actual model on a public training photograph without creating a visit. **Import photo** analyses a local photograph and saves it. Imported images have no location attached.
 
 For a field observation tap **Scan a patch**, include the base and canopy, and move slowly sideways. The app samples frames for ten seconds, aligns adjacent thumbnails to check mask agreement, and saves the sharpest overview and its mask. The visible-cover percentage is the fraction of mask cells classified as Lantana in that view. The device stores GPS accuracy, magnetic bearing when available, measurement quality, and the model fingerprint. Location can take longer than a scan to acquire under canopy. Visits without a recent fix remain in the journal.
 
